@@ -8,7 +8,7 @@ import discord
 from sidequest.bot import render
 from sidequest.bot.views.reminder import reminder_view
 from sidequest.core.enums import OccurrenceStatus, TodoKind, TodoStatus
-from sidequest.core.recurrence import DailyRule, describe
+from sidequest.core.recurrence import describe, every_day
 from sidequest.services.dto import OccurrenceView, SubtaskView, TodoView
 
 START = datetime(2030, 1, 7, 9, 0, tzinfo=UTC)
@@ -112,7 +112,7 @@ def test_late_reminder_says_it_was_due() -> None:
 
 
 def test_recurring_reminder_shows_repeat_rule() -> None:
-    rule = DailyRule(times=["08:00"])
+    rule = every_day(["08:00"])
     todo = make_todo(
         kind=TodoKind.RECURRING,
         rule=rule,

@@ -44,7 +44,9 @@ async def window[R: RecurrenceRule](
 
 
 def daily_command() -> app_commands.Command:  # type: ignore[type-arg]
-    @app_commands.command(name="daily", description="Add a to-do that repeats every day")
+    @app_commands.command(
+        name="daily", description="Add a to-do that repeats every day (same as weekly days:all)"
+    )
     @app_commands.describe(**CREATE_DESCRIPTIONS)
     @app_commands.describe(
         times="24-hour times, comma-separated, e.g. 08:00, 20:00",

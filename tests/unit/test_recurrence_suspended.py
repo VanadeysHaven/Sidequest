@@ -66,6 +66,9 @@ def monthly_day(day: int, times: list[str], **extra: Any) -> Payload:
     return {"type": "monthly_day", "day": day, "times": times, **extra}
 
 
+ALL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]  # every day (D99)
+
+
 # --- DateRange ---------------------------------------------------------------------------
 
 
@@ -313,8 +316,8 @@ def test_pruned_returns_equal_rule_when_nothing_finished() -> None:
 
 ROUND_TRIP = [
     pytest.param(
-        daily(["08:00", "20:00"], suspended=susp(("2026-11-16", "2026-11-18"))),
-        id="daily-with-suspension",
+        weekly(ALL_WEEKDAYS, ["08:00", "20:00"], suspended=susp(("2026-11-16", "2026-11-18"))),
+        id="every-day-with-suspension",
     ),
     pytest.param(
         weekly(["mon", "thu"], ["12:00"], suspended=susp(("2026-11-16", "2026-11-22"))),
@@ -333,13 +336,14 @@ ROUND_TRIP = [
         id="monthly-day-touching-ranges",
     ),
     pytest.param(
-        daily(
+        weekly(
+            ALL_WEEKDAYS,
             ["08:00"],
             start="2026-11-16",
             end="2026-12-16",
             suspended=susp(("2026-11-20", "2026-11-21")),
         ),
-        id="daily-with-start-end-and-suspension",
+        id="every-day-with-start-end-and-suspension",
     ),
 ]
 

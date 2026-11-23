@@ -7,7 +7,7 @@ import pytest
 
 from sidequest.bot import render
 from sidequest.core.enums import OccurrenceStatus, TodoKind, TodoStatus
-from sidequest.core.recurrence import DailyRule, describe
+from sidequest.core.recurrence import describe, every_day
 from sidequest.services.dto import (
     ListView,
     OccurrenceView,
@@ -86,7 +86,7 @@ def sub(i: int, title: str = "x", done: bool = False) -> SubtaskView:
 
 
 def _max_size_todo(subtask_title: str = "S" * 100, details: str | None = "D" * 4000) -> TodoView:
-    rule = DailyRule(times=["09:00"])
+    rule = every_day(["09:00"])
     return make_todo(
         title="T" * 200,
         details=details,
@@ -190,7 +190,7 @@ def test_when_recurring_with_next_occurrence() -> None:
     ts = int(START.timestamp())
     todo = make_todo(
         kind=TodoKind.RECURRING,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=START,
     )
@@ -200,7 +200,7 @@ def test_when_recurring_with_next_occurrence() -> None:
 def test_when_recurring_without_next_occurrence() -> None:
     todo = make_todo(
         kind=TodoKind.RECURRING,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=None,
     )
@@ -247,7 +247,7 @@ def test_done_text_for_finished_one_time_todo() -> None:
 def test_done_text_for_recurring_todo_shows_next_occurrence() -> None:
     todo = make_todo(
         kind=TodoKind.RECURRING,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=START,
     )
@@ -258,7 +258,7 @@ def test_done_text_for_recurring_todo_shows_next_occurrence() -> None:
 def test_done_text_for_recurring_todo_without_next_occurrence() -> None:
     todo = make_todo(
         kind=TodoKind.RECURRING,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=None,
     )
@@ -268,7 +268,7 @@ def test_done_text_for_recurring_todo_without_next_occurrence() -> None:
 def test_done_text_marks_the_next_one_as_the_last() -> None:
     todo = make_todo(
         kind=TodoKind.RECURRING,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=START,
         pending_occurrence_id=7,
@@ -284,7 +284,7 @@ def test_done_text_for_last_occurrence_says_the_todo_is_done() -> None:
     todo = make_todo(
         kind=TodoKind.RECURRING,
         status=TodoStatus.DONE,
-        rule=DailyRule(times=["09:00"]),
+        rule=every_day(["09:00"]),
         rule_description="Every day at 09:00 (UTC)",
         next_due_at=None,
     )
@@ -578,7 +578,7 @@ def test_undo_options_long_title_is_cut_to_100() -> None:
 def _repeating(**overrides: object) -> TodoView:
     defaults: dict[str, object] = {
         "kind": TodoKind.RECURRING,
-        "rule": DailyRule(times=["09:00"]),
+        "rule": every_day(["09:00"]),
         "rule_description": RULE,
     }
     return make_todo(**{**defaults, **overrides})

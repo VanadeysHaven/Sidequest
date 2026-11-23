@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.services import occurrences, settings, todos
 from sidequest.services.actor import Actor
 from sidequest.services.dto import TodoPatch
@@ -29,8 +29,8 @@ def clock() -> FixedClock:
 
 PATCHES = [
     pytest.param(TodoPatch(timezone="UTC"), at(17, 20), id="same zone"),
-    pytest.param(TodoPatch(rule=DailyRule(times=["20:00", "22:00"])), at(16, 22), id="new times"),
-    pytest.param(TodoPatch(rule=DailyRule(times=["20:00"], end=at(20, 0).date())), at(17, 20)),
+    pytest.param(TodoPatch(rule=every_day(["20:00", "22:00"])), at(16, 22), id="new times"),
+    pytest.param(TodoPatch(rule=every_day(["20:00"], end=at(20, 0).date())), at(17, 20)),
 ]
 
 
@@ -40,7 +40,7 @@ async def test_edit_after_early_check_off_keeps_it_checked_off(
 ) -> None:
     await settings.set_reminder_channel(uow, MANAGER, CHANNEL)
     view = (
-        await todos.create_recurring(uow, ACTOR, title="water", rule=DailyRule(times=["20:00"]))
+        await todos.create_recurring(uow, ACTOR, title="water", rule=every_day(["20:00"]))
     ).value
     assert view.next_due_at == at(16, 20)
     assert view.pending_occurrence_id is not None

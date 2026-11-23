@@ -3,7 +3,6 @@
 Pure and hand-written (D15). All rule times are wall-clock times in the to-do's timezone,
 so they stay at the same local time across DST (BRIEF §4.3). JSON shape (S2):
 
-    {"type": "daily",       "times": ["08:00", "20:00"]}
     {"type": "weekly",      "weekdays": ["mon", "thu"], "times": ["12:00"]}
     {"type": "weekly",      "weekdays": ["tue"], "times": ["07:00"],
                             "every": 2, "start": "2026-11-03"}         # S9, see below
@@ -21,6 +20,10 @@ runs out: `next_occurrence` returns None after its last occurrence (D76).
 A weekly rule with different times per weekday (D90, D91) stores `day_times` instead of
 `weekdays` + `times`; when every chosen day has the same times it collapses back to the
 plain shape, so old rows and plain rules never change.
+
+There is no daily type (D99): "every day" is a weekly rule on all seven days (`every_day`).
+Migration 0004 converted the old `{"type": "daily"}` rows; `from_json` still reads that
+shape the same way (D103).
 
 Every rule may also be suspended between dates (D81, D88): `"suspended": [{"start":
 "2026-11-16", "end": "2026-11-22"}]`, inclusive, sorted, never overlapping, left out when
@@ -209,11 +212,6 @@ class _Rule(_Frozen):
         return self
 
 
-class DailyRule(_Rule):
-    type: Literal["daily"] = "daily"
-    times: Times
-
-
 type WeekTimes = dict[Weekday, tuple[time, ...]]
 """A week of a weekly rule: each chosen weekday and its times (D90)."""
 
@@ -293,6 +291,20 @@ class WeeklyRule(_Rule):
         return {day: self.times_for(day) for day in self.weekdays}
 
 
+ALL_DAYS: tuple[Weekday, ...] = tuple(Weekday)
+
+
+def every_day(
+    times: Any,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+    suspended: Any = (),
+) -> WeeklyRule:
+    """A rule that fires every day: a weekly rule on all seven days (D99)."""
+    return WeeklyRule(weekdays=ALL_DAYS, times=times, start=start, end=end, suspended=suspended)
+
+
 def with_week(rule: WeeklyRule, week: WeekTimes) -> WeeklyRule:
     """`rule` with another week (days and times), keeping `every`, `start`, `end` and
     suspensions (D95). `InvalidRule` when no day has times."""
@@ -318,9 +330,7 @@ class MonthlyDayRule(_Rule):
     times: Times
 
 
-RecurrenceRule = Annotated[
-    DailyRule | WeeklyRule | MonthlyRule | MonthlyDayRule, Field(discriminator="type")
-]
+RecurrenceRule = Annotated[WeeklyRule | MonthlyRule | MonthlyDayRule, Field(discriminator="type")]
 _adapter: TypeAdapter[RecurrenceRule] = TypeAdapter(RecurrenceRule)
 
 
@@ -331,8 +341,16 @@ def _error_message(e: ValidationError) -> str:
     return f"Invalid repeat rule ({where}): {msg}" if where else msg  # model checks: as is
 
 
+def _legacy_daily(data: Any) -> Any:
+    """`{"type": "daily", …}` (before migration 0004) → the every-day weekly rule (D103)."""
+    if isinstance(data, dict) and data.get("type") == "daily":
+        return {**data, "type": "weekly", "weekdays": [d.value for d in ALL_DAYS]}
+    return data
+
+
 def from_json(data: Any) -> RecurrenceRule:
     """Validate a JSONB payload into a rule. Raises `InvalidRule`."""
+    data = _legacy_daily(data)
     try:
         return _adapter.validate_python(data)
     except ValidationError as e:
@@ -446,8 +464,6 @@ def _matches(rule: RecurrenceRule, d: date) -> bool:
     if any(d in rng for rng in rule.suspended):
         return False
     match rule:
-        case DailyRule():
-            return True
         case WeeklyRule():
             if Weekday.from_index(d.weekday()) not in rule.weekdays:
                 return False
@@ -554,14 +570,17 @@ def _describe_week(rule: "WeeklyRule") -> str:
 def _describe_pattern(rule: RecurrenceRule, tz: ZoneInfo) -> str:
     zone = f"({tz.key})"
     if isinstance(rule, WeeklyRule):
+        if rule.weekdays == ALL_DAYS and not rule.has_day_times:  # D102
+            every_day_at = f"day {_at(rule.times)} {zone}"
+            if rule.every >= 2:
+                return f"Every {rule.every} weeks, every {every_day_at}"
+            return f"Every {every_day_at}"
         week = _describe_week(rule)
         if rule.every >= 2:
             return f"Every {rule.every} weeks on {week} {zone}"
         return f"Every {week} {zone}"
     at = f"{_at(rule.times)} {zone}"
     match rule:
-        case DailyRule():
-            return f"Every day {at}"
         case MonthlyRule():
             return f"Every {_WEEK_WORDS[rule.week]} {rule.weekday.full_name} of the month {at}"
         case MonthlyDayRule():

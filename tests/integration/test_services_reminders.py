@@ -6,7 +6,7 @@ import pytest
 
 from sidequest.core.enums import OccurrenceStatus
 from sidequest.core.errors import InvalidOperation
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.db.models import Occurrence
 from sidequest.services import occurrences, settings, subtasks, todos
 from sidequest.services.actor import Actor
@@ -39,7 +39,7 @@ async def _daily_todo(uow: Uow) -> tuple[int, int]:
         uow,
         actor,
         title="stretch",
-        rule=DailyRule(times=["08:00"]),
+        rule=every_day(["08:00"]),
     )
     tid = out.value.id
     pending = out.value.pending_occurrence_id

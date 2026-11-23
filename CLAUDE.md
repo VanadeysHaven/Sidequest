@@ -1,6 +1,6 @@
 # Sidequest — what Claude Code needs to know
 
-> Written by Claude (Opus 5.5), 2026-11-12; updated 2026-11-14 (start/end dates, suspensions, per-day times). Replaces the segment setup (S1–S9), which
+> Written by Claude (Opus 5.5), 2026-11-12; updated 2026-11-14 (start/end dates, suspensions, per-day times) and 2026-11-17 (daily rules are weekly). Replaces the segment setup (S1–S9), which
 > is archived in `docs/claude/archive/initial-release/`. Read this file, then only the brief for the feature
 > you're working on.
 
@@ -27,15 +27,17 @@ A web frontend may come later; it is out of scope, but the layering leaves room 
    describes, update this file too (the decision log in §6 and the affected section).
 7. Stop and report to Tim: what was built, files changed, deviations, open questions, the manual test
    checklist and a suggested commit message. Don't start the next feature.
-8. Once Tim has committed a feature and starts the next one, its brief moves (plain `mv`) to
-   `docs/claude/archive/briefs/<slug>.md` with Status `done`. `docs/claude/briefs/` only holds live briefs.
+8. A finished brief (all segments done) moves (plain `mv`) to `docs/claude/archive/briefs/<slug>.md`
+   with Status `done` at the end of the session that finishes it (Tim: "archive before you go"), and
+   this file is updated to match. A finished brief still in `docs/claude/briefs/` is archived at the
+   start of the next feature. `docs/claude/briefs/` only holds live briefs.
 
 A brief may hold several features as **segments** (Segment 1, 2, …), each with its own decisions,
 checklist and manual tests. Work through one segment per session, in the order the brief gives, unless
 it says otherwise. Code comments cite decisions (`D<n>`), not segment numbers (`S<n>` means S1–S9).
 
 A new feature request from Tim starts with a brief, not code: ask the design questions that matter,
-write the brief with his answers, set it to `ready`, and stop.
+write the brief with their answers, set it to `ready`, and stop.
 
 If the spec is unclear, **ask Tim rather than guessing.** Subagents stop and report instead of deciding.
 
@@ -105,7 +107,7 @@ bot/ (discord)   scheduler/ (no discord)   [web/ later]
 | `bot/` | `client`, `adapter` (glue: `actor_from`, `uows`, `apply`, `reply`, `defer`, …), `render` (all embeds/text, no I/O; `render_week` for the week builder), `options` (option → rule/patch parsing), `autocomplete`, `errors`, `notifier` (`DiscordNotifier`) |
 | `bot/commands/` | `todo` (+ `todo_edit`, `todo_list`, `todo_manage`, `todo_view`, `todo_suspend`), `repeat`, `subtask`, `lists`, `settings`, `admin`, `about`, `common` |
 | `bot/views/` | `base` (`BaseView`/`BaseModal`, 5-min, owner-only), `reminder` (persistent Done + subtask selects), `show`, `upcoming`, `listing`, `assign`, `confirm` (+ check-off confirm), `suspend`, `week_builder` (+ `TimesModal`), `undo`, `list_delete`, `collaborators`, `modals` |
-| `migrations/versions/` | `0001`–`0003`. New: `alembic revision --rev-id 0004 -m "..."` |
+| `migrations/versions/` | `0001`–`0004` (0004: daily → weekly, data only). New: `alembic revision --rev-id 0005 -m "..."` |
 | `tests/` | `unit/`, `integration/` (real Postgres), `support/` (`FixedClock`, `FakeNotifier`) |
 
 ### How the pieces talk
@@ -176,9 +178,13 @@ every check.
   time is still refused.
 
 ### Repeating rules (`core/recurrence.py`, stored as JSONB)
-Daily · weekly (weekdays, `every` 1–52 weeks; weeks run Mon–Sun) · monthly by n-th weekday
+Weekly (weekdays, `every` 1–52 weeks; weeks run Mon–Sun) · monthly by n-th weekday
 (1st–4th, last) · monthly by day (1–31, last; missing days fall back to the month's last day). Multiple
-times per day. Times are wall-clock in the to-do's zone; a DST gap shifts forward, an ambiguous time
+times per day. **There is no daily type** (D99–D104): "every day" is a weekly rule on all seven
+days (`recurrence.every_day`, `ALL_DAYS`), described "Every day at 08:00 (zone)" ("Every 2 weeks,
+every day at …" with `every` ≥ 2); `/todo repeat daily` is a shortcut for `/todo repeat weekly
+days:all` (`options.daily_rule`). Migration 0004 converted stored daily rules; `from_json` still
+reads a leftover `{"type": "daily"}` the same way. Never reintroduce a daily type. Times are wall-clock in the to-do's zone; a DST gap shifts forward, an ambiguous time
 fires once (first instance). Changing the rule *type* on edit is refused ("delete and add again").
 
 **Different times per weekday** (D90–D97): a weekly rule built with `day_times`
@@ -284,8 +290,9 @@ Title ≤ 200 · details ≤ 4000 · subtask title ≤ 100 · subtasks ≤ 50 ·
   `todo`/`list` options are strings with autocomplete; the `list` option is `list_` in Python with
   `@app_commands.rename`.
 - Code comments mention `BRIEF §…`, `D<n>` and `S<n>`. D1–D59 and S1–S9 point to
-  `docs/claude/archive/initial-release/`; D60–D69 to `docs/claude/archive/briefs/undo-check-off.md`; later
-  ones to their feature's brief. The live decisions are summarised in §6.
+  `docs/claude/archive/initial-release/`; D60–D69 to `docs/claude/archive/briefs/undo-check-off.md`;
+  D70–D98 to `docs/claude/archive/briefs/dates-and-schedules.md`; D99–D104 to
+  `docs/claude/archive/briefs/daily-as-weekly.md`; later ones to their feature's brief. The live decisions are summarised in §6.
 
 ---
 
@@ -348,6 +355,12 @@ and are added here and in the feature's brief.
 | D96 | `/todo edit days:`/`times:` on a to-do with per-day times is refused ("… use `custom-times:true` to change its week."). |
 | D97 | Descriptions group days with equal times in weekday order, plus the D80 suffixes. |
 | D98 | `days` accepts `all` (Mon–Sun) next to `weekdays` / `weekend`; not a date word. |
+| D99 | No daily rule type: "every day" is a weekly rule on all seven days (`every_day`); times, `start`, `end`, suspensions unchanged. |
+| D100 | Migration 0004 rewrites every stored daily rule (any status) to weekly all days, keeping other keys; occurrences untouched; downgrade is a no-op. |
+| D101 | `/todo repeat daily` stays (same options, no `every`/`custom-times`) and creates exactly what `/todo repeat weekly days:all` does. |
+| D102 | All seven days, same times: "Every day at 08:00 (zone)"; with `every` ≥ 2 "Every 2 weeks, every day at …"; per-day-times weeks keep D97. |
+| D103 | `from_json` reads a leftover `{"type": "daily"}` payload as the every-day weekly rule; nothing writes it. |
+| D104 | Former daily to-dos edit like weekly ones (`days`, `every`, `custom-times`). |
 
 **Out of scope for now:** web frontend · snooze · role assignees · every N days / N months ·
 date-only to-dos · per-server default timezone · localisation · digests.

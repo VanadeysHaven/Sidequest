@@ -15,7 +15,7 @@ from sidequest.core.errors import (
     LimitExceeded,
     SidequestError,
 )
-from sidequest.core.recurrence import DailyRule, RecurrenceRule, WeeklyRule
+from sidequest.core.recurrence import RecurrenceRule, WeeklyRule, every_day
 from sidequest.db.models import Occurrence, Todo
 from sidequest.services import lists, occurrences, settings, suspensions, todos, undo
 from sidequest.services.actor import Actor
@@ -107,7 +107,7 @@ async def _create(uow: Uow, rule: RecurrenceRule, title: str = TITLE) -> TodoVie
 
 async def _daily_with_gap(uow: Uow) -> int:
     """A daily 08:00 to-do with one suspension, 20-22 Nov, already in place."""
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     await suspensions.suspend(uow, ACTOR, view.id, nov(20), nov(22))
     return view.id
 
@@ -168,7 +168,7 @@ async def test_the_three_date_forms_skip_their_reminders(
     next_due: datetime,
     running: bool,
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     before = view.pending_occurrence_id
 
     previewed = await suspensions.preview(uow, ACTOR, view.id, start, end)
@@ -190,7 +190,7 @@ async def test_the_three_date_forms_skip_their_reminders(
 async def test_only_end_on_a_day_whose_morning_reminder_fired_keeps_that_reminder(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00", "20:00"]))
+    view = await _create(uow, every_day(["08:00", "20:00"]))
     clock.set(at(16, 8))
     [mine] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     sent_id = mine.occurrence.id
@@ -214,7 +214,7 @@ async def test_only_end_on_a_day_whose_morning_reminder_fired_keeps_that_reminde
 
 
 async def test_preview_lists_every_skipped_reminder_oldest_first(uow: Uow) -> None:
-    view = await _create(uow, DailyRule(times=["08:00", "12:00", "20:00"]))
+    view = await _create(uow, every_day(["08:00", "12:00", "20:00"]))
 
     previewed = await suspensions.preview(uow, ACTOR, view.id, nov(16), nov(25))
     assert previewed.total == 30  # ten days, three times a day; the bot pages through them
@@ -227,7 +227,7 @@ async def test_preview_lists_every_skipped_reminder_oldest_first(uow: Uow) -> No
 async def test_a_reminder_that_is_up_stays_sent_with_its_message(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     clock.set(at(16, 8))
     [mine] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     sent_id = mine.occurrence.id
@@ -280,7 +280,7 @@ async def test_a_bad_date_range_is_refused(
 
 @pytest.mark.parametrize("op", OPS)
 async def test_a_range_ending_a_year_ahead_is_still_allowed(uow: Uow, op: str) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     end = nov(16) + timedelta(days=366)
     result = await _run(op, uow, ACTOR, view.id, None, end)
     if op == "preview":
@@ -312,7 +312,7 @@ async def test_a_range_with_nothing_to_skip_is_refused(uow: Uow, op: str) -> Non
 async def test_a_suspension_that_would_skip_every_remaining_reminder_is_refused(
     uow: Uow, op: str
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(17)))
+    view = await _create(uow, every_day(["08:00"], end=nov(17)))
 
     with pytest.raises(InvalidOperation) as caught:
         await _run(op, uow, ACTOR, view.id, nov(16), nov(17))
@@ -322,7 +322,7 @@ async def test_a_suspension_that_would_skip_every_remaining_reminder_is_refused(
 async def test_a_suspension_that_would_skip_every_remaining_one_is_allowed_while_one_is_up(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(17)))
+    view = await _create(uow, every_day(["08:00"], end=nov(17)))
     clock.set(at(16, 8))
     [mine] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     sent_id = mine.occurrence.id
@@ -357,7 +357,7 @@ async def test_a_member_without_edit_rights_is_forbidden(uow: Uow, op: str) -> N
             ACTOR,
             list_id=owned.id,
             title=TITLE,
-            rule=DailyRule(times=["08:00"]),
+            rule=every_day(["08:00"]),
         )
     ).value
 
@@ -366,7 +366,7 @@ async def test_a_member_without_edit_rights_is_forbidden(uow: Uow, op: str) -> N
 
 
 async def test_suspending_more_than_ten_is_refused(uow: Uow) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     for day in range(16, 26):  # ten single days, the 16th to the 25th
         await suspensions.suspend(uow, ACTOR, view.id, nov(day), None)
 
@@ -379,7 +379,7 @@ async def test_suspending_more_than_ten_is_refused(uow: Uow) -> None:
 
 
 async def test_touching_suspensions_are_allowed(uow: Uow) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     await suspensions.suspend(uow, ACTOR, view.id, nov(20), nov(22))
     out = await suspensions.suspend(uow, ACTOR, view.id, nov(23), nov(24))
 
@@ -393,7 +393,7 @@ async def test_touching_suspensions_are_allowed(uow: Uow) -> None:
 
 
 async def test_unsuspend_makes_the_next_reminder_earlier_again(uow: Uow) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     suspended = await suspensions.suspend(uow, ACTOR, view.id, nov(16), nov(18))
     assert suspended.value.todo.next_due_at == at(19, 8)
 
@@ -405,7 +405,7 @@ async def test_unsuspend_makes_the_next_reminder_earlier_again(uow: Uow) -> None
 
 
 async def test_unsuspend_of_a_start_without_a_suspension_is_refused(uow: Uow) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
 
     with pytest.raises(InvalidOperation) as caught:
         await suspensions.unsuspend(uow, ACTOR, view.id, nov(20))
@@ -418,7 +418,7 @@ async def test_unsuspend_of_a_start_without_a_suspension_is_refused(uow: Uow) ->
 async def test_a_suspension_does_not_bring_back_a_reminder_checked_off_early(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     early_id = view.pending_occurrence_id
     assert early_id is not None
     clock.set(at(16, 7, 30))
@@ -447,7 +447,7 @@ async def test_a_suspension_does_not_bring_back_a_reminder_checked_off_early(
 async def test_undo_of_a_check_off_is_refused_once_a_suspension_cancelled_its_follow_up(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     assert view.pending_occurrence_id is not None
     clock.set(at(16, 7, 30))
     checked = await occurrences.complete_occurrence(uow, ACTOR, view.pending_occurrence_id)
@@ -469,7 +469,7 @@ async def test_undo_of_a_check_off_is_refused_once_a_suspension_cancelled_its_fo
 async def test_the_view_shows_a_running_suspension_and_when_it_ends(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     await suspensions.suspend(uow, ACTOR, view.id, nov(18), nov(20))
 
     upcoming = await todos.get(uow, ACTOR, view.id)
@@ -493,7 +493,7 @@ async def test_the_view_shows_a_running_suspension_and_when_it_ends(
 async def test_the_scheduler_posts_nothing_on_suspended_days_and_the_first_day_after(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     clock.set(at(16, 7))
     await suspensions.suspend(uow, ACTOR, view.id, nov(17), nov(18))
 
@@ -516,7 +516,7 @@ async def test_the_scheduler_posts_nothing_on_suspended_days_and_the_first_day_a
 async def test_a_finished_suspension_is_dropped_from_the_stored_rule_when_another_is_added(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     clock.set(at(16, 7))
     await suspensions.suspend(uow, ACTOR, view.id, nov(16), nov(16))
     clock.set(at(16, 8))

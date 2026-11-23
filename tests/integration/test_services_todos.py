@@ -14,7 +14,7 @@ from sidequest.core.errors import (
     NotFound,
     ReminderChannelNotSet,
 )
-from sidequest.core.recurrence import DailyRule, WeeklyRule
+from sidequest.core.recurrence import WeeklyRule, every_day
 from sidequest.db.models import Occurrence, Todo
 from sidequest.services import lists, occurrences, settings, todos
 from sidequest.services.actor import Actor
@@ -86,7 +86,7 @@ async def test_server_recurring_without_reminder_channel_is_rejected(uow: Uow) -
             uow,
             member(OWNER, GUILD_A),
             title="x",
-            rule=DailyRule(times=["08:00"]),
+            rule=every_day(["08:00"]),
         )
 
 

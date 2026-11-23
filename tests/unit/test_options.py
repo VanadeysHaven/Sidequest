@@ -17,7 +17,7 @@ from sidequest.bot.options import (
 )
 from sidequest.core.enums import TodoKind, Weekday
 from sidequest.core.errors import InvalidOperation, InvalidTime
-from sidequest.core.recurrence import DailyRule, MonthlyDayRule, MonthlyRule, WeeklyRule
+from sidequest.core.recurrence import MonthlyDayRule, MonthlyRule, WeeklyRule
 from sidequest.services.dto import DueInput
 from tests.unit.test_render import START, make_todo
 
@@ -37,7 +37,7 @@ def test_split_items_empty_text() -> None:
 
 def test_daily_rule_sorts_times() -> None:
     rule = daily_rule("20:00, 08:00")
-    assert isinstance(rule, DailyRule)
+    assert rule == weekly_rule("all", "08:00, 20:00")  # D101
     assert rule.times == (time(8), time(20))
 
 
@@ -81,8 +81,9 @@ def test_edited_rule_replaces_weekdays_and_keeps_times() -> None:
 
 def test_edited_rule_rejects_option_for_other_rule_type() -> None:
     with pytest.raises(InvalidOperation) as info:
-        edited_rule(daily_rule("08:00"), days="mon")
+        edited_rule(monthly_day_rule("1", "08:00"), days="mon")
     assert "`days`" in info.value.message
+    assert "monthly on a day" in info.value.message
 
 
 def test_edited_rule_nothing_given_returns_none() -> None:
@@ -186,8 +187,9 @@ def test_weekly_rule_takes_every_and_start() -> None:
 
 def test_edited_rule_rejects_every_for_other_rule_type() -> None:
     with pytest.raises(InvalidOperation) as info:
-        edited_rule(daily_rule("08:00"), every=2)
+        edited_rule(monthly_day_rule("1", "08:00"), every=2)
     assert "`every`" in info.value.message
+    assert "monthly on a day" in info.value.message
 
 
 def test_edited_rule_every_without_start_leaves_start_for_the_service() -> None:

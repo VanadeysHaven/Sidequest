@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from sidequest.core.enums import OccurrenceStatus, TodoStatus, Weekday
 from sidequest.core.errors import InvalidRule, NameTaken
-from sidequest.core.recurrence import DailyRule, RecurrenceRule, WeeklyRule
+from sidequest.core.recurrence import RecurrenceRule, WeeklyRule, every_day
 from sidequest.db.models import Occurrence
 from sidequest.services import occurrences, settings, todos, undo
 from sidequest.services.actor import Actor
@@ -80,7 +80,7 @@ async def _check_off_last(
     message). "complete": `todos.complete` on the sent reminder.
     Returns (to-do id, occurrence id, the check-off's result).
     """
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(16)))
+    view = await _create(uow, every_day(["08:00"], end=nov(16)))
     occ_id = view.pending_occurrence_id
     assert occ_id is not None
     if how == "early":
@@ -103,12 +103,12 @@ async def _check_off_last(
 
 REFUSED: list[tuple[RecurrenceRule, str]] = [
     pytest.param(  # today's 07:00 has passed and the next one is after the end
-        DailyRule(times=["07:00"], end=nov(16)),
+        every_day(["07:00"], end=nov(16)),
         f"No reminder of **{TITLE}** falls between 16-11-2026 and 16-11-2026.",
         id="nothing between now and end",
     ),
     pytest.param(  # the end is before today
-        DailyRule(times=["20:00"], end=nov(10)),
+        every_day(["20:00"], end=nov(10)),
         f"No reminder of **{TITLE}** is left: it ends on 10-11-2026.",
         id="end before today",
     ),
@@ -139,7 +139,7 @@ async def test_create_with_no_reminder_in_the_window_is_refused(
 async def test_scheduler_posts_the_last_reminder_and_schedules_nothing_after(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(17)))
+    view = await _create(uow, every_day(["08:00"], end=nov(17)))
 
     clock.set(at(16, 8))
     first = await occurrences.claim_due(uow, clock.now())
@@ -173,7 +173,7 @@ async def test_scheduler_posts_the_last_reminder_and_schedules_nothing_after(
 async def test_catch_up_past_the_end_posts_one_late_reminder_and_nothing_after(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(17)))
+    view = await _create(uow, every_day(["08:00"], end=nov(17)))
 
     clock.set(at(18, 9))  # downtime that runs past the end
     [mine] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
@@ -213,7 +213,7 @@ async def test_checking_off_the_last_reminder_finishes_the_to_do(
 async def test_complete_after_the_last_reminder_failed_finishes_the_to_do(
     uow: Uow, clock: FixedClock
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=nov(16)))
+    view = await _create(uow, every_day(["08:00"], end=nov(16)))
     clock.set(at(16, 8))
     [reminder] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     await occurrences.mark_failed(uow, reminder.occurrence.id, occurrences.FAILURE_NO_CHANNEL)
@@ -290,7 +290,7 @@ async def test_edit_with_an_earlier_end_cancels_the_pending_one_past_it(
     uow: Uow, clock: FixedClock
 ) -> None:
     clock.set(at(16, 9))
-    view = await _create(uow, DailyRule(times=["08:00"]))  # 08:00 has passed: the next is the 17th
+    view = await _create(uow, every_day(["08:00"]))  # 08:00 has passed: the next is the 17th
     old_id = view.pending_occurrence_id
     assert old_id is not None
     assert view.next_due_at == at(17, 8)
@@ -300,7 +300,7 @@ async def test_edit_with_an_earlier_end_cancels_the_pending_one_past_it(
         uow,
         ACTOR,
         view.id,
-        TodoPatch(rule=DailyRule(times=["10:00"], end=nov(16))),
+        TodoPatch(rule=every_day(["10:00"], end=nov(16))),
     )
     new_id = edited.value.pending_occurrence_id
     assert new_id is not None
@@ -319,7 +319,7 @@ async def test_edit_leaving_nothing_after_is_allowed_while_a_reminder_is_up(
     uow: Uow, clock: FixedClock
 ) -> None:
     clock.set(at(16, 7))
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     clock.set(at(16, 8))
     [reminder] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     sent_id = reminder.occurrence.id
@@ -329,7 +329,7 @@ async def test_edit_leaving_nothing_after_is_allowed_while_a_reminder_is_up(
         uow,
         ACTOR,
         view.id,
-        TodoPatch(rule=DailyRule(times=["08:00"], end=nov(16))),
+        TodoPatch(rule=every_day(["08:00"], end=nov(16))),
     )
     assert edited.value.pending_occurrence_id is None
     assert edited.value.next_due_at is None
@@ -345,7 +345,7 @@ async def test_edit_leaving_nothing_after_is_refused_without_a_reminder_up(
     uow: Uow, clock: FixedClock
 ) -> None:
     clock.set(at(16, 7))
-    view = await _create(uow, DailyRule(times=["08:00"]))
+    view = await _create(uow, every_day(["08:00"]))
     clock.set(at(16, 8))
     [reminder] = _mine(await occurrences.claim_due(uow, clock.now()), view.id)
     clock.set(at(16, 8, 2))
@@ -359,7 +359,7 @@ async def test_edit_leaving_nothing_after_is_refused_without_a_reminder_up(
             uow,
             ACTOR,
             view.id,
-            TodoPatch(rule=DailyRule(times=["08:00"], end=nov(16))),
+            TodoPatch(rule=every_day(["08:00"], end=nov(16))),
         )
     after = await todos.get(uow, ACTOR, view.id)
     assert after.rule == before.rule
@@ -374,7 +374,7 @@ async def test_edit_leaving_nothing_after_is_refused_without_a_reminder_up(
 async def test_removing_the_start_makes_the_series_run_from_now(
     uow: Uow, clock: FixedClock
 ) -> None:
-    base = DailyRule(times=["08:00"], start=nov(20))
+    base = every_day(["08:00"], start=nov(20))
     view = await _create(uow, base)
     assert view.next_due_at == at(20, 8)
 
@@ -384,7 +384,7 @@ async def test_removing_the_start_makes_the_series_run_from_now(
         view.id,
         TodoPatch(rule=base.model_copy(update={"start": None})),
     )
-    assert edited.value.rule == DailyRule(times=["08:00"])
+    assert edited.value.rule == every_day(["08:00"])
     assert edited.value.next_due_at == at(16, 8)
     assert edited.value.final_occurrence_id is None
 
@@ -392,7 +392,7 @@ async def test_removing_the_start_makes_the_series_run_from_now(
 async def test_removing_the_end_makes_the_series_repeat_forever_again(
     uow: Uow, clock: FixedClock
 ) -> None:
-    base = DailyRule(times=["08:00"], end=nov(17))
+    base = every_day(["08:00"], end=nov(17))
     view = await _create(uow, base)
 
     edited = await todos.edit(
@@ -427,7 +427,7 @@ FINAL_CASES = [
 async def test_final_occurrence_is_the_pending_one_only_when_nothing_follows(
     uow: Uow, end: date | None, is_last: bool
 ) -> None:
-    view = await _create(uow, DailyRule(times=["08:00"], end=end))
+    view = await _create(uow, every_day(["08:00"], end=end))
     assert view.pending_occurrence_id is not None
     assert view.ends_on == end
     expected = view.pending_occurrence_id if is_last else None

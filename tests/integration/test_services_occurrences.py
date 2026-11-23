@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sidequest.core.enums import OccurrenceStatus, TodoStatus
 from sidequest.core.errors import InvalidOperation
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.db.models import Occurrence
 from sidequest.services import occurrences, settings, todos
 from sidequest.services.actor import Actor
@@ -49,7 +49,7 @@ async def _daily_todo(uow: Uow) -> int:
         uow,
         member(OWNER, GUILD_A),
         title="stretch",
-        rule=DailyRule(times=["08:00"]),
+        rule=every_day(["08:00"]),
     )
     return out.value.id
 

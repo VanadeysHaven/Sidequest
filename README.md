@@ -14,7 +14,8 @@ ping the assignees. Sidequest only works in servers (no DMs).
   Everyone picks their own default list with `/settings default-list`.
 - **One-time to-dos**, with or without a date and time (`HH:MM`, 24-hour). Dates can be
   written as `2026-11-16`, `16-11-2026`, `today`, `tomorrow` or a weekday (`monday`).
-- **Repeating to-dos:** daily, weekly (several days, optionally every 2–52 weeks), monthly on
+- **Repeating to-dos:** daily (a shortcut for weekly on every day), weekly (several days,
+  optionally every 2–52 weeks), monthly on
   a weekday ("first Sunday") or on a day of the month ("the 15th", "last day"), each with one
   or more times. A weekly to-do can have different times per day (Monday 05:10, Saturday
   09:00 and 18:00): `custom-times:true` opens a week builder where you pick days and set

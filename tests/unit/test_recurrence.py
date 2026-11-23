@@ -9,11 +9,11 @@ import pytest
 
 from sidequest.core.errors import InvalidRule
 from sidequest.core.recurrence import (
-    DailyRule,
     MonthlyDayRule,
     MonthlyRule,
     WeeklyRule,
     describe,
+    every_day,
     from_json,
     next_occurrence,
     occurrences_between,
@@ -31,7 +31,8 @@ def local(y: int, m: int, d: int, hh: int, mm: int, tz: ZoneInfo = AMS) -> datet
     return datetime(y, m, d, hh, mm, tzinfo=tz)
 
 
-DAILY_TWO_TIMES: Payload = {"type": "daily", "times": ["08:00", "20:00"]}
+DAILY_TWO_TIMES: Payload = {"type": "daily", "times": ["08:00", "20:00"]}  # legacy (D103)
+ALL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKLY_MON_THU: Payload = {"type": "weekly", "weekdays": ["mon", "thu"], "times": ["12:00"]}
 MONTHLY_FIRST_SUN: Payload = {"type": "monthly", "week": 1, "weekday": "sun", "times": ["12:00"]}
 MONTHLY_LAST_SUN: Payload = {"type": "monthly", "week": -1, "weekday": "sun", "times": ["12:00"]}
@@ -346,8 +347,8 @@ def test_describe(payload: Payload, tz: ZoneInfo, expected: str) -> None:
 
 CANONICAL_PAYLOADS = [
     pytest.param(
-        {"type": "daily", "times": ["08:00", "20:00"]},
-        id="daily",
+        {"type": "weekly", "weekdays": ALL_WEEKDAYS, "times": ["08:00", "20:00"]},
+        id="every-day",
     ),
     pytest.param(
         {"type": "weekly", "weekdays": ["mon", "thu"], "times": ["12:00"]},
@@ -385,9 +386,9 @@ def test_from_json_of_to_json_returns_equal_rule(payload: Payload) -> None:
 
 NORMALISED_PAYLOADS = [
     pytest.param(
-        {"type": "daily", "times": ["20:00", "08:00", "20:00"]},
-        {"type": "daily", "times": ["08:00", "20:00"]},
-        id="daily-unsorted-duplicate-times",
+        {"type": "weekly", "weekdays": ALL_WEEKDAYS, "times": ["20:00", "08:00", "20:00"]},
+        {"type": "weekly", "weekdays": ALL_WEEKDAYS, "times": ["08:00", "20:00"]},
+        id="every-day-unsorted-duplicate-times",
     ),
     pytest.param(
         {"type": "weekly", "weekdays": ["thu", "mon", "thu"], "times": ["20:00", "08:00"]},
@@ -471,8 +472,8 @@ def test_from_json_rejects_invalid_payload(payload: Payload) -> None:
 # --- direct construction -----------------------------------------------------------------
 
 INVALID_CONSTRUCTIONS = [
-    pytest.param(lambda: DailyRule(times=[]), id="daily-empty-times"),
-    pytest.param(lambda: DailyRule(times=["25:00"]), id="daily-time-25:00"),
+    pytest.param(lambda: every_day([]), id="daily-empty-times"),
+    pytest.param(lambda: every_day(["25:00"]), id="daily-time-25:00"),
     pytest.param(
         lambda: WeeklyRule(weekdays=[], times=["12:00"]),
         id="weekly-no-weekdays",

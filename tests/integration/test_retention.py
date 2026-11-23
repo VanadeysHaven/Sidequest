@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sidequest.core.enums import OccurrenceStatus
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.db.models import Occurrence, Subtask, Todo
 from sidequest.scheduler.retention import HistoryPurger
 from sidequest.services import retention, settings, subtasks, todos
@@ -52,7 +52,7 @@ async def _recurring(uow: Uow, title: str) -> int:
         uow,
         member(OWNER, GUILD),
         title=title,
-        rule=DailyRule(times=["08:00"]),
+        rule=every_day(["08:00"]),
     )
     return out.value.id
 

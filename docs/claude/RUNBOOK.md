@@ -179,6 +179,19 @@ and `/todo unsuspend` are new).
   `SELECT id, title FROM todos WHERE recurrence ? 'end' OR recurrence ? 'suspended' OR (recurrence ? 'start' AND recurrence->>'type' <> 'weekly');`
   (later segments add their own keys to this note).
 
+### Upgrading to daily-as-weekly (migration `0004`)
+
+Migration `0004` turns every daily to-do into a weekly to-do on all seven days (same times,
+start/end dates and suspensions; done and deleted ones too). Nothing else changes: reminders
+keep their schedule and `/todo show` still says "Every day at …". The log line
+`Converted N daily rule(s) …` shows how many rows changed. Use a normal `./update.sh`
+(it backs up first); the bot syncs the changed `/todo repeat daily` description once.
+
+- Former daily to-dos can now be edited like weekly ones (`days`, `every`, `custom-times`).
+- Going back: the converted rows are fine for the previous build, but its Alembic doesn't
+  know revision `0004`. With the **new** image, run `alembic downgrade 0003` (changes no data,
+  rows stay weekly), then deploy the previous build. Or restore the pre-upgrade backup (§7).
+
 `docker compose down` stops the bot gracefully: it finishes the reminder it is posting
 (at most 5 s), closes the Discord connection and the database pool, and logs `Stopped`.
 

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, time
 import pytest
 
 from sidequest.core.errors import Forbidden, InvalidOperation, ReminderChannelNotSet
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.services import occurrences, settings, todos
 from sidequest.services.actor import Actor
 from sidequest.services.dto import DueInput, DueReminder
@@ -90,7 +90,7 @@ async def test_count_scheduled_server_todos_counts_only_open_timed_server_todos(
         uow,
         member(OWNER, GUILD),
         title="daily",
-        rule=DailyRule(times=["08:00"]),
+        rule=every_day(["08:00"]),
     )
     # Does not count: untimed server to-do.
     await todos.create_once(uow, member(OWNER, GUILD), title="untimed")

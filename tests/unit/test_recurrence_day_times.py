@@ -23,7 +23,6 @@ from sidequest.bot.options import (
 from sidequest.core.enums import Weekday
 from sidequest.core.errors import InvalidOperation, InvalidRule
 from sidequest.core.recurrence import (
-    DailyRule,
     RecurrenceRule,
     WeeklyRule,
     describe,
@@ -600,11 +599,10 @@ def test_custom_times_cannot_combine_with_days_or_times(
     assert info.value.message == "`custom-times` can't be combined with `days` or `times`."
 
 
-def test_daily_rule_refuses_custom_times() -> None:
+def test_daily_rule_accepts_custom_times() -> None:
+    """D104: an every-day rule is a weekly rule, so the week builder works on it."""
     rule = daily_rule("08:00")
-    assert isinstance(rule, DailyRule)
-    with pytest.raises(InvalidOperation, match="can't be changed"):
-        edited_rule(rule, custom_times=True)
+    assert edited_rule(rule, custom_times=True) == rule
 
 
 # --- /todo repeat weekly prefill (D92, D96) ----------------------------------------------

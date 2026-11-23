@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sidequest.core.enums import OccurrenceStatus, Weekday
-from sidequest.core.recurrence import DailyRule, WeeklyRule
+from sidequest.core.recurrence import WeeklyRule, every_day
 from sidequest.db.models import Occurrence
 from sidequest.scheduler.loop import Scheduler
 from sidequest.scheduler.notifier import Failed, Posted
@@ -75,7 +75,7 @@ async def _create_daily(uows: UowFactory, *, title: str) -> int:
             uow,
             member(OWNER, GUILD_A),
             title=title,
-            rule=DailyRule(times=["08:00"]),
+            rule=every_day(["08:00"]),
         )
     return out.value.id
 

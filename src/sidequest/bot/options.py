@@ -8,11 +8,11 @@ from sidequest.core.enums import TodoKind, Weekday
 from sidequest.core.errors import InvalidOperation, InvalidRule
 from sidequest.core.recurrence import (
     END_BEFORE_START,
-    DailyRule,
     MonthlyDayRule,
     MonthlyRule,
     RecurrenceRule,
     WeeklyRule,
+    every_day,
 )
 from sidequest.core.text import bold
 from sidequest.core.timeparse import parse_month_day, parse_times, parse_weekdays
@@ -135,8 +135,9 @@ def split_items(text: str) -> list[str]:
 # --- rules -------------------------------------------------------------------------------
 
 
-def daily_rule(times: str) -> DailyRule:
-    return DailyRule(times=parse_times(times))
+def daily_rule(times: str) -> WeeklyRule:
+    """`/todo repeat daily` = `/todo repeat weekly days:all` (D99, D101)."""
+    return every_day(parse_times(times))
 
 
 def weekly_rule(days: str, times: str, every: int = 1, start: date | None = None) -> WeeklyRule:
@@ -185,13 +186,11 @@ def monthly_day_rule(day: str, times: str) -> MonthlyDayRule:
 _WINDOW = {"start", "end"}
 """Every rule type has them (D73)."""
 _RULE_FIELDS: dict[type, set[str]] = {
-    DailyRule: {"times"} | _WINDOW,
     WeeklyRule: {"times", "days", "every", "custom-times"} | _WINDOW,
     MonthlyRule: {"times", "week", "weekday"} | _WINDOW,
     MonthlyDayRule: {"times", "day"} | _WINDOW,
 }
 _KIND_NAMES: dict[type, str] = {
-    DailyRule: "daily",
     WeeklyRule: "weekly",
     MonthlyRule: "monthly on a weekday",
     MonthlyDayRule: "monthly on a day",

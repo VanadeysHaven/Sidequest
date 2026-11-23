@@ -6,7 +6,7 @@ import pytest
 
 from sidequest.core.enums import TodoStatus
 from sidequest.core.errors import InvalidOperation, LimitExceeded
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.services import settings, subtasks, todos
 from sidequest.services.actor import Actor
 from sidequest.services.uow import Uow
@@ -31,7 +31,7 @@ async def _recurring_todo(uow: Uow) -> int:
         uow,
         member(OWNER, GUILD_A),
         title="water plants",
-        rule=DailyRule(times=["08:00"]),
+        rule=every_day(["08:00"]),
     )
     return out.value.id
 

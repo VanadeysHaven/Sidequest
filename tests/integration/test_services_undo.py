@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sidequest.core.enums import OccurrenceStatus, TodoStatus
 from sidequest.core.errors import Forbidden, InvalidOperation, NameTaken, NotFound
 from sidequest.core.limits import UNDO_WINDOW
-from sidequest.core.recurrence import DailyRule
+from sidequest.core.recurrence import every_day
 from sidequest.db.models import Occurrence
 from sidequest.services import lists, occurrences, settings, subtasks, todos, undo
 from sidequest.services.actor import Actor
@@ -63,7 +63,7 @@ async def _create_once(
 async def _create_daily(
     uow: Uow, title: str = "stretch", times: tuple[str, ...] = ("08:00",)
 ) -> int:
-    out = await todos.create_recurring(uow, ACTOR, title=title, rule=DailyRule(times=list(times)))
+    out = await todos.create_recurring(uow, ACTOR, title=title, rule=every_day(list(times)))
     return out.value.id
 
 
@@ -377,7 +377,7 @@ async def test_undo_refused_after_the_follow_up_was_edited(uow: Uow, clock: Fixe
     clock.set(utc(7, 7, 5))
     checked = await occurrences.complete_occurrence(uow, ACTOR, occ.id)
 
-    await todos.edit(uow, ACTOR, todo_id, TodoPatch(rule=DailyRule(times=["09:30"])))
+    await todos.edit(uow, ACTOR, todo_id, TodoPatch(rule=every_day(["09:30"])))
     with pytest.raises(InvalidOperation, match=re.escape(undo.edited("stretch").message)):
         await undo.undo(uow, ACTOR, checked.value.undo)
 

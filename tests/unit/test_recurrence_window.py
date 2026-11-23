@@ -13,7 +13,6 @@ import pytest
 from sidequest.core.errors import InvalidRule
 from sidequest.core.recurrence import (
     END_BEFORE_START,
-    DailyRule,
     MonthlyDayRule,
     MonthlyRule,
     WeeklyRule,
@@ -52,6 +51,9 @@ def monthly(week: int, weekday: str, times: list[str], **extra: Any) -> Payload:
 
 def monthly_day(day: int, times: list[str], **extra: Any) -> Payload:
     return {"type": "monthly_day", "day": day, "times": times, **extra}
+
+
+ALL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]  # every day (D99)
 
 
 # --- first and last occurrence -----------------------------------------------------------
@@ -228,7 +230,6 @@ def test_end_before_start_is_refused(payload: Payload) -> None:
 
 
 DIRECT_CONSTRUCTION = [
-    pytest.param(DailyRule, {"times": ["08:00"]}, id="daily"),
     pytest.param(WeeklyRule, {"weekdays": ["mon"], "times": ["08:00"]}, id="weekly"),
     pytest.param(MonthlyRule, {"week": 1, "weekday": "sun", "times": ["12:00"]}, id="monthly"),
     pytest.param(MonthlyDayRule, {"day": 15, "times": ["09:00"]}, id="monthly-day"),
@@ -278,8 +279,11 @@ def test_end_equal_to_start_fires_once(payload: Payload, expected: datetime) -> 
 # --- JSON round trip ----------------------------------------------------------------------
 
 ROUND_TRIP_WITH_WINDOW = [
-    pytest.param(daily(["08:00"], start="2026-11-16", end="2026-11-18"), id="daily"),
-    pytest.param(daily(["08:00"], end="2026-11-18"), id="daily-end-only"),
+    pytest.param(
+        weekly(ALL_WEEKDAYS, ["08:00"], start="2026-11-16", end="2026-11-18"),
+        id="every-day",
+    ),
+    pytest.param(weekly(ALL_WEEKDAYS, ["08:00"], end="2026-11-18"), id="every-day-end-only"),
     pytest.param(
         weekly(["mon"], ["07:00"], start="2026-11-16", end="2026-11-30"),
         id="weekly",
@@ -301,8 +305,11 @@ def test_round_trip_with_start_and_end(payload: Payload) -> None:
 
 
 OLD_SHAPES = [
-    pytest.param({"type": "daily", "times": ["08:00"]}, id="daily"),
-    pytest.param({"type": "daily", "times": ["08:00", "20:00"]}, id="daily-two-times"),
+    pytest.param({"type": "weekly", "weekdays": ALL_WEEKDAYS, "times": ["08:00"]}, id="every-day"),
+    pytest.param(
+        {"type": "weekly", "weekdays": ALL_WEEKDAYS, "times": ["08:00", "20:00"]},
+        id="every-day-two-times",
+    ),
     pytest.param(weekly(["mon", "thu"], ["12:00"]), id="weekly-no-every-or-start"),
     pytest.param(monthly(1, "sun", ["12:00"]), id="monthly"),
     pytest.param(monthly_day(15, ["09:00"]), id="monthly-day"),
