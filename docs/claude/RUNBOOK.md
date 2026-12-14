@@ -192,6 +192,19 @@ keep their schedule and `/todo show` still says "Every day at …". The log line
   know revision `0004`. With the **new** image, run `alembic downgrade 0003` (changes no data,
   rows stay weekly), then deploy the previous build. Or restore the pre-upgrade backup (§7).
 
+### Upgrading to remind-later (migration `0005`)
+
+Migration `0005` adds two columns to `occurrences` (`remind_at`, `put_off_count`) and a small
+partial index; existing rows get NULL and 0, no data changes. A normal `./update.sh` (it
+backs up first). No commands change, so there's no command sync.
+
+- Reminder messages posted **before** the upgrade keep only their **Done** button; new
+  reminders get **Remind later** next to it.
+- Going back: with the **new** image, run `alembic downgrade 0004` (drops both columns),
+  then deploy the previous build. A reminder that is put off at that moment has no message;
+  the old build's crash recovery re-posts it within about a minute. Or restore the
+  pre-upgrade backup (§7).
+
 `docker compose down` stops the bot gracefully: it finishes the reminder it is posting
 (at most 5 s), closes the Discord connection and the database pool, and logs `Stopped`.
 

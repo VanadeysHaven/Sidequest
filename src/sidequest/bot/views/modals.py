@@ -1,4 +1,4 @@
-"""Modals: create-with-details and edit details."""
+"""Modals: create-with-details, edit details, remind later (D105)."""
 
 from collections.abc import Awaitable, Callable
 
@@ -7,11 +7,14 @@ import discord
 from sidequest.bot import adapter, render
 from sidequest.bot.views.base import BaseModal
 from sidequest.core.limits import DETAILS_MAX, TITLE_MAX
-from sidequest.services import todos
-from sidequest.services.dto import TodoView
+from sidequest.services import put_off, todos
+from sidequest.services.actor import Actor
+from sidequest.services.dto import PutOff, TodoView
 
 type CreateSubmit = Callable[[discord.Interaction, str, str | None], Awaitable[None]]
 type DetailsSaved = Callable[[discord.Interaction, TodoView, str | None], Awaitable[None]]
+type PutOffDone = Callable[[discord.Interaction, PutOff], Awaitable[None]]
+type ActorFor = Callable[[discord.Interaction], Actor]
 
 
 def _details_input(default: str | None) -> discord.ui.TextInput["BaseModal"]:
@@ -76,3 +79,55 @@ class DetailsModal(BaseModal):
             await self._on_saved(interaction, todo, adapter.with_notes(notes, text))
         else:
             await adapter.reply(interaction, text, notes=notes)
+
+
+class RemindLaterModal(BaseModal):
+    """ "Remind later" (D105): a time (required) and a date (optional) in the to-do's zone.
+
+    On submit it defers, puts the reminder off and hands the result to `on_put_off`, which
+    replies. `ephemeral_reply`: defer as a new ephemeral reply (opened straight from a
+    reminder, whose message must not be edited); otherwise the message the button was on is
+    updated. The service re-checks everything (D107), since the form may be submitted late.
+    """
+
+    def __init__(
+        self,
+        occurrence_id: int,
+        zone: str,
+        on_put_off: PutOffDone,
+        *,
+        actor_for: ActorFor = adapter.actor_from,
+        ephemeral_reply: bool = False,
+    ) -> None:
+        super().__init__(title="Remind later")
+        self.occurrence_id = occurrence_id
+        self.zone = zone
+        self.time_input: discord.ui.TextInput[RemindLaterModal] = discord.ui.TextInput(
+            label=render.remind_later_time_label(zone),
+            placeholder="HH:MM, e.g. 14:30",
+            max_length=5,
+        )
+        self.date_input: discord.ui.TextInput[RemindLaterModal] = discord.ui.TextInput(
+            label="Date (optional)",
+            placeholder="today, tomorrow, monday or DD-MM-YYYY",
+            required=False,
+            max_length=20,
+        )
+        self.add_item(self.time_input)
+        self.add_item(self.date_input)
+        self._on_put_off = on_put_off
+        self._actor_for = actor_for
+        self._ephemeral_reply = ephemeral_reply
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if self._ephemeral_reply:
+            await adapter.defer(interaction)
+        else:
+            await interaction.response.defer()  # update the message the button is on
+        actor = self._actor_for(interaction)
+        date_text = self.date_input.value.strip() or None
+        async with adapter.uows(interaction)() as uow:
+            # D107: date words and the time are read in the to-do's zone.
+            when = await adapter.due_input(uow, actor, date_text, self.time_input.value, self.zone)
+            out = await put_off.put_off(uow, actor, self.occurrence_id, when)
+        await self._on_put_off(interaction, await adapter.apply(interaction, out))

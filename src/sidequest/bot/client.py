@@ -19,7 +19,7 @@ from sidequest.bot.commands.settings import build_settings_group
 from sidequest.bot.commands.todo import build_todo_group
 from sidequest.bot.errors import report_error
 from sidequest.bot.notifier import DiscordNotifier
-from sidequest.bot.views.reminder import DoneButton, SubtaskSelect
+from sidequest.bot.views.reminder import DoneButton, RemindLaterButton, SubtaskSelect
 from sidequest.config import Settings
 from sidequest.core.clock import Clock, SystemClock
 from sidequest.db.session import create_engine, create_sessionmaker
@@ -67,7 +67,7 @@ class SidequestClient(discord.Client):
         self.tree.add_command(build_lists_group())
         self.tree.add_command(build_settings_group())
         # Reminder buttons/selects: matched by custom_id, so they survive restarts.
-        self.add_dynamic_items(DoneButton, SubtaskSelect)
+        self.add_dynamic_items(DoneButton, RemindLaterButton, SubtaskSelect)
 
         await self._sync_commands()
 

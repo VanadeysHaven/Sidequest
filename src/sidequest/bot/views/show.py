@@ -1,16 +1,17 @@
-"""`/todo show`: subtask selects (1–2), Done, Edit details; after Done, Undo (D60)."""
+"""`/todo show`: subtask selects (1–2), Done, Remind later (D114), Edit details; after Done,
+Undo (D60); after Remind later, an Undo next to the buttons (D111)."""
 
 import discord
 
 from sidequest.bot import adapter, render
 from sidequest.bot.views.base import TIMEOUT, BaseView
-from sidequest.bot.views.confirm import CheckOffConfirmView, must_confirm
-from sidequest.bot.views.modals import DetailsModal
+from sidequest.bot.views.confirm import CheckOffConfirmView, must_confirm, remind_later_confirm
+from sidequest.bot.views.modals import DetailsModal, RemindLaterModal
 from sidequest.bot.views.undo import UNDO_TIMEOUT, run_undo
 from sidequest.core.enums import TodoStatus
 from sidequest.core.limits import SELECT_OPTIONS_MAX
-from sidequest.services import subtasks, todos
-from sidequest.services.dto import TodoView, UndoToken
+from sidequest.services import occurrences, subtasks, todos
+from sidequest.services.dto import PutOff, PutOffToken, TodoView, UndoToken
 
 
 class ShowView(BaseView):
@@ -18,6 +19,8 @@ class ShowView(BaseView):
         super().__init__(owner_id)
         self.todo_id = todo.id
         self.token: UndoToken | None = None
+        self.later_token: PutOffToken | None = None
+        """The last "remind later" from this message, while it can be undone (D111)."""
         self.build(todo)
 
     def build(self, todo: TodoView) -> None:
@@ -50,12 +53,25 @@ class ShowView(BaseView):
             )
             done.callback = self._done  # type: ignore[method-assign]
             self.add_item(done)
+        if todo.can_complete and todo.reminder is not None:
+            # D114: while a reminder is up or put off.
+            later: discord.ui.Button[ShowView] = discord.ui.Button(
+                label="Remind later", emoji="⏰", style=discord.ButtonStyle.secondary, row=2
+            )
+            later.callback = self._remind_later  # type: ignore[method-assign]
+            self.add_item(later)
         if todo.can_edit:
             edit: discord.ui.Button[ShowView] = discord.ui.Button(
                 label="Edit details", style=discord.ButtonStyle.secondary, row=2
             )
             edit.callback = self._edit_details  # type: ignore[method-assign]
             self.add_item(edit)
+        if self.later_token is not None:
+            undo: discord.ui.Button[ShowView] = discord.ui.Button(
+                label="Undo remind later", emoji="↩️", style=discord.ButtonStyle.secondary, row=2
+            )
+            undo.callback = self._undo_later  # type: ignore[method-assign]
+            self.add_item(undo)
 
     def _ticked(self, select: discord.ui.Select["ShowView"]):  # noqa: ANN202
         async def callback(interaction: discord.Interaction) -> None:
@@ -99,6 +115,7 @@ class ShowView(BaseView):
         async with adapter.uows(interaction)() as uow:
             out = await todos.complete(uow, actor, self.todo_id)
         checked = await adapter.apply(interaction, out)
+        self.later_token = None
         # D37: the to-do disappears; only the confirmation (and next occurrence) is left,
         # with an Undo button for the next 2 hours (D60).
         self.token = checked.undo
@@ -124,6 +141,55 @@ class ShowView(BaseView):
         self.token = None
         self.timeout = TIMEOUT
         # The to-do is back, with its normal buttons.
+        await self._refresh(interaction, todo, content=text)
+
+    async def _remind_later(self, interaction: discord.Interaction) -> None:
+        # The form must be the first response (no defer): one lookup, then form or question.
+        actor = adapter.actor_from(interaction)
+        async with adapter.uows(interaction)() as uow:
+            todo = await todos.get(uow, actor, self.todo_id)
+        if todo.reminder is None or not todo.can_complete:
+            await interaction.response.defer()
+            await self._refresh(interaction, todo, content=f"❌ {occurrences.REMINDER_CLOSED}")
+            return
+        occurrence_id = todo.reminder.id
+        if not must_confirm(actor.user_id, todo):
+            await interaction.response.send_modal(
+                RemindLaterModal(occurrence_id, todo.timezone, self._put_off)
+            )
+            return
+
+        # D106: swap the buttons for the question; Yes opens the form, Cancel brings the
+        # buttons back.
+        async def open_form(confirm: discord.Interaction) -> None:
+            await confirm.response.send_modal(
+                RemindLaterModal(occurrence_id, todo.timezone, put_off_here)
+            )
+
+        async def put_off_here(submit: discord.Interaction, result: PutOff) -> None:
+            question.stop()
+            await self._put_off(submit, result)
+
+        question = remind_later_confirm(interaction.user.id, open_form, self._kept)
+        await interaction.response.edit_message(
+            content=render.remind_later_prompt(todo),
+            view=question,
+            allowed_mentions=adapter.NO_MENTIONS,
+        )
+
+    async def _put_off(self, interaction: discord.Interaction, result: PutOff) -> None:
+        """After the form (deferred as an update of this message): the to-do with an Undo."""
+        self.later_token = result.undo
+        self.timeout = UNDO_TIMEOUT
+        await self._refresh(interaction, result.todo, content=render.put_off_text(result))
+
+    async def _undo_later(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
+        if self.later_token is None:
+            return
+        todo, text = await run_undo(interaction, self.later_token, adapter.actor_from(interaction))
+        self.later_token = None
+        self.timeout = TIMEOUT
         await self._refresh(interaction, todo, content=text)
 
     async def _edit_details(self, interaction: discord.Interaction) -> None:

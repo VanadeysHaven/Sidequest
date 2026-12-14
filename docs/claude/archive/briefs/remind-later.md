@@ -1,6 +1,6 @@
 # Brief — Remind later
 
-**Status:** in progress (Segment 1 waiting for review) · **Branch:** `claude/remind-later` · **Migration:** `0005` (new columns)
+**Status:** done · **Branch:** `claude/remind-later` · **Migration:** `0005` (new columns)
 · Written by Claude (Opus 5.5), 2026-12-14.
 
 A reminder that has gone out can be put off: a second button, **Remind later**, opens a form for a
@@ -72,16 +72,16 @@ gone out; putting off a reminder before it fires stays out of scope).
 
 ## Segment 2 — Bot and docs
 
-- [ ] `bot/views/reminder.py`: `RemindLaterButton` (D105, D106); register in
+- [x] `bot/views/reminder.py`: `RemindLaterButton` (D105, D106); register in
       `client.setup_hook`. Form in `bot/views/modals.py` (`RemindLaterModal`).
-- [ ] `bot/views/confirm.py`: "Remind later anyway?" variant of the D67 question.
-- [ ] `bot/views/undo.py`: undo for put-off replies (D111).
-- [ ] `bot/render.py`: reply/undo/error texts, "Reminded later — was due …" note (D109),
+- [x] `bot/views/confirm.py`: "Remind later anyway?" variant of the D67 question.
+- [x] `bot/views/undo.py`: undo for put-off replies (D111).
+- [x] `bot/render.py`: reply/undo/error texts, "Reminded later — was due …" note (D109),
       upcoming line (D113), show field (D114).
-- [ ] `bot/views/show.py` (D114) and `bot/views/upcoming.py` (D113).
-- [ ] `bot/notifier.py`: the note on re-posted reminders.
-- [ ] Unit tests for render texts.
-- [ ] `README.md`, `RUNBOOK.md` ("Upgrading to remind-later": migration 0005), `CLAUDE.md`
+- [x] `bot/views/show.py` (D114) and `bot/views/upcoming.py` (D113).
+- [x] `bot/notifier.py`: the note on re-posted reminders.
+- [x] Unit tests for render texts.
+- [x] `README.md`, `RUNBOOK.md` ("Upgrading to remind-later": migration 0005), `CLAUDE.md`
       (§3 migrations + custom_ids, §4 occurrences and reminders, §6 decisions, out-of-scope list).
 
 ## Manual tests (dev bot)
@@ -135,3 +135,37 @@ pass. The existing `test_upgrade_downgrade_upgrade` covers `0005` up/down; there
 `put_off_again`, `ALREADY_BACK`, …). `DueReminder.occurrence.put_off_count > 0` drives the
 "Reminded later — was due …" note. `undo_put_off` returns `Undone` with `repost` set, so the
 bot can reuse the D64 re-post path.
+
+### Segment 2 (2026-12-14)
+
+**Built:** `RemindLaterButton` (`sq:occ:later:<id>`, row 2 next to Done, registered in
+`setup_hook`); `RemindLaterModal` (Time with the zone in its label, optional Date, parsed with
+`adapter.due_input` in the to-do's zone); `remind_later_confirm` + `not_put_off` (D106);
+`run_undo` takes either token type (D111); `/todo show` gets Remind later, an "Undo remind
+later" button and the "Put off until" field; `/todo upcoming` gets put-off rows, a "Remind
+later…" select (row 2) and put-off entries in the undo select; render texts
+(`put_off_text`, `put_off_undone_text`, `remind_later_prompt`, `put_off_field`,
+`upcoming_when`, `remind_later_options`, the D109 note in `reminder_embed`). Docs: `README.md`,
+`RUNBOOK.md` ("Upgrading to remind-later"), `CLAUDE.md` (§3, §4, §5, §6).
+Tests: `tests/unit/test_render_put_off.py` (17), reminder view/note tests updated.
+
+**Checks:** `ruff check`, `ruff format --check`, `pytest tests/unit` (882) and
+`pytest tests/integration` (269) pass. No model change, so no `alembic check` needed.
+
+**Deviations:**
+- `bot/notifier.py` is unchanged: the "Reminded later — was due …" note lives in
+  `render.reminder_embed` (whenever `put_off_count > 0`), which the notifier already uses; it
+  replaces the "Due" field's value, so it also survives subtask ticks on the re-posted message.
+- `/todo show` edits its own message: after the form the reply text sits above the embed and
+  an **Undo remind later** button joins Done / Remind later / Edit details (no second reply).
+- `/todo upcoming`'s undo select is now "Undo a check-off or remind later…"; put-off entries
+  read "N. ⏰ title".
+- A non-collaborator pressing Remind later on a reminder is refused before the form
+  ("Only the owner and collaborators of **list** can put this off."); the service checks again.
+- The D106 confirm button is **Yes** (as the brief says), not "Remind later anyway".
+- The D106 question stays usable after Yes (closing the form without submitting doesn't kill
+  it); it stops once the form is submitted successfully.
+
+**Open questions:** none.
+
+**Upgrade note:** reminder messages posted before the upgrade have no Remind later button.

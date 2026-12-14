@@ -111,6 +111,15 @@ def test_late_reminder_says_it_was_due() -> None:
     assert "Late — was due" in value
 
 
+def test_put_off_reminder_says_reminded_later() -> None:
+    due = START - timedelta(hours=3)
+    occurrence = make_occurrence(due_at=due, late=True, put_off_count=1)
+    e = render.reminder_embed(make_todo(), occurrence)
+
+    value = _field(_fields(e), "Due")
+    assert value == f"Reminded later — was due <t:{int(due.timestamp())}:f>"
+
+
 def test_recurring_reminder_shows_repeat_rule() -> None:
     rule = every_day(["08:00"])
     todo = make_todo(
@@ -145,21 +154,27 @@ def test_largest_reminder_stays_within_embed_budget() -> None:
 # --- reminder_view -----------------------------------------------------------------------
 
 
-async def test_reminder_without_subtasks_has_only_done_button() -> None:
+async def test_reminder_without_subtasks_has_done_and_remind_later() -> None:
     view = reminder_view(occurrence_id=7, todo=make_todo())
 
-    assert len(view.children) == 1
-    assert view.children[0].item.custom_id == "sq:occ:done:7"  # type: ignore[attr-defined]
+    assert len(view.children) == 2
+    done, later = (child.item for child in view.children)  # type: ignore[attr-defined]
+    assert done.custom_id == "sq:occ:done:7"
+    assert later.custom_id == "sq:occ:later:7"
+    assert later.label == "Remind later"
+    assert later.style == discord.ButtonStyle.secondary
+    assert done.row == later.row == 2
 
 
-async def test_reminder_with_30_subtasks_has_two_selects_and_done() -> None:
+async def test_reminder_with_30_subtasks_has_two_selects_and_both_buttons() -> None:
     todo = make_todo(subtasks=tuple(sub(i) for i in range(1, 31)))
     view = reminder_view(occurrence_id=7, todo=todo)
 
-    assert len(view.children) == 3
-    first, second, done = (child.item for child in view.children)  # type: ignore[attr-defined]
+    assert len(view.children) == 4
+    first, second, done, later = (child.item for child in view.children)  # type: ignore[attr-defined]
     assert first.custom_id == "sq:occ:sub:7:0"
     assert len(first.options) == 25
     assert second.custom_id == "sq:occ:sub:7:1"
     assert len(second.options) == 5
     assert done.custom_id == "sq:occ:done:7"
+    assert later.custom_id == "sq:occ:later:7"

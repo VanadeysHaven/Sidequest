@@ -25,11 +25,14 @@ ping the assignees. Sidequest only works in servers (no DMs).
 - **Subtasks** (up to 50 per to-do) and long multi-line **details**.
 - **Reminders** with a **Done** button and subtask checkboxes; whoever may work on the list
   can check it off. An unchecked reminder of a repeating to-do is replaced by the next one.
+- **Remind later:** a reminder's second button puts it off to a time (and optionally a date)
+  before the to-do's next reminder; it leaves the channel and comes back then, pinging again.
+  Works from `/todo show` and `/todo upcoming` too.
 - **Timezones** per user (or per to-do). Times are shown as Discord timestamps, so everyone
   sees them in their own timezone.
 - **Upcoming view** to check things off before they're due.
-- **Undo** on every check-off for 2 hours (a reminder comes back, pinging again). Checking
-  off someone else's to-do asks first.
+- **Undo** on every check-off and every "remind later" for 2 hours (a reminder comes back,
+  pinging again). Checking off or putting off someone else's to-do asks first.
 - Runs on a Pi: PostgreSQL in Docker, automatic backups on update, health check and
   automatic restart when stuck, optional cleanup of old history.
 

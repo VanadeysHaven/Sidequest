@@ -24,6 +24,7 @@ from sidequest.services.dto import (
     ListView,
     OccurrenceView,
     Page,
+    PutOff,
     SubtaskView,
     SuspensionChange,
     SuspensionPreview,
@@ -35,6 +36,7 @@ from sidequest.services.dto import (
 EMBED_TITLE_MAX = 256
 FOOTER_MAX = 2048
 FIELD_VALUE_MAX = 1024
+TEXT_INPUT_LABEL_MAX = 45
 CONTINUED = "​"  # field name for continuation fields (names can't be empty)
 DONE_MARK = "☑"
 OPEN_MARK = "☐"
@@ -164,6 +166,36 @@ def undone_text(todo: TodoView, channel_id: int | None = None) -> str:
     return text
 
 
+# --- remind later (D105–D115) -----------------------------------------------------------
+
+
+def put_off_text(result: PutOff) -> str:
+    """The reply after putting a reminder off (D111)."""
+    at = result.remind_at
+    return f"⏰ **{esc(result.todo.title)}** will be reminded again {ts(at, 'f')} ({ts(at, 'R')})."
+
+
+def put_off_undone_text(todo: TodoView) -> str:
+    """The reply after undoing a "remind later" (D111)."""
+    return f"↩️ Undone: **{esc(todo.title)}** is back in the reminders channel."
+
+
+def put_off_field(todo: TodoView) -> str | None:
+    """The "Put off until" field of `/todo show` (D114), while put off."""
+    if todo.reminder is None or todo.reminder.remind_at is None:
+        return None
+    return f"{ts(todo.reminder.remind_at, 'f')}, was due {ts(todo.reminder.due_at, 'f')}"
+
+
+def remind_later_time_label(zone: str) -> str:
+    """The form's time label with the to-do's zone (D105), within Discord's 45 chars."""
+    return cut(f"Time ({zone})", TEXT_INPUT_LABEL_MAX)
+
+
+UNDO_PUT_OFF_MARK = "⏰ "
+"""Prefix of a "remind later" entry in `/todo upcoming`'s undo select."""
+
+
 # --- suspensions (D84–D87) ---------------------------------------------------------------
 
 
@@ -237,13 +269,22 @@ def and_join(parts: Sequence[str]) -> str:
     return f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
+def _not_yours_prompt(todo: TodoView, question: str) -> str:
+    who = and_join([f"<@{user_id}>" for user_id in todo.assignee_ids])
+    if not who:
+        return f"**{esc(todo.title)}** isn't assigned to you. {question}"
+    return f"**{esc(todo.title)}** is assigned to {who}, not you. {question}"
+
+
 def check_off_prompt(todo: TodoView) -> str:
     """Asked before someone who isn't an assignee checks it off (D67). Mentions render as
     names; the reply never pings."""
-    who = and_join([f"<@{user_id}>" for user_id in todo.assignee_ids])
-    if not who:
-        return f"**{esc(todo.title)}** isn't assigned to you. Check it off anyway?"
-    return f"**{esc(todo.title)}** is assigned to {who}, not you. Check it off anyway?"
+    return _not_yours_prompt(todo, "Check it off anyway?")
+
+
+def remind_later_prompt(todo: TodoView) -> str:
+    """Asked before someone who isn't an assignee puts it off (D106)."""
+    return _not_yours_prompt(todo, "Remind later anyway?")
 
 
 def undo_options(titles: Sequence[str]) -> list[discord.SelectOption]:
@@ -315,7 +356,10 @@ def todo_embed(todo: TodoView) -> discord.Embed:
     suspended = suspensions_field(todo)
     if suspended is not None:
         embed.add_field(name="Suspended", value=suspended, inline=False)
-    if todo.reminder is not None and todo.reminder.sent_at is not None:
+    put_off = put_off_field(todo)
+    if put_off is not None:
+        embed.add_field(name="Put off until", value=put_off, inline=False)
+    elif todo.reminder is not None and todo.reminder.sent_at is not None:
         embed.add_field(
             name="Reminder",
             value=f"Sent {ts(todo.reminder.sent_at, 'R')}, waiting to be checked off",
@@ -355,7 +399,10 @@ def reminder_embed(todo: TodoView, occurrence: OccurrenceView) -> discord.Embed:
         ),
     )
     due = occurrence.due_at
-    if occurrence.late:
+    if occurrence.put_off_count > 0:
+        # D109: back after "remind later" (also after downtime: the same note).
+        embed.add_field(name="Due", value=f"Reminded later — was due {ts(due, 'f')}", inline=False)
+    elif occurrence.late:
         embed.add_field(
             name="Due", value=f"{ts(due, 'F')}\nLate — was due {ts(due, 'R')}", inline=False
         )
@@ -407,11 +454,18 @@ def list_embed(page: Page[TodoView], list_name: str, filter: ListFilter = "all")
     return embed
 
 
+def upcoming_when(item: UpcomingItem) -> str:
+    """When an upcoming item posts; a put-off reminder says so (D113)."""
+    if item.was_due_at is not None:
+        return f"⏰ {ts(item.due_at, 'f')} (put off, was due {ts(item.was_due_at, 'f')})"
+    return f"{ts(item.due_at, 'f')} ({ts(item.due_at, 'R')})"
+
+
 def upcoming_embed(
     items: Sequence[UpcomingItem], list_name: str, days: int, limit: int
 ) -> discord.Embed:
     rows = [
-        f"`{i}.` {ts(item.due_at, 'f')} ({ts(item.due_at, 'R')}) — {esc(cut(item.todo.title, 100))}"
+        f"`{i}.` {upcoming_when(item)} — {esc(cut(item.todo.title, 100))}"
         for i, item in enumerate(items, start=1)
     ]
     period = "day" if days == 1 else f"{days} days"
@@ -433,6 +487,19 @@ def upcoming_options(items: Sequence[UpcomingItem]) -> list[discord.SelectOption
         )
         for i, item in enumerate(items, start=1)
         if item.todo.can_complete
+    ]
+    return options[:SELECT_OPTIONS_MAX]
+
+
+def remind_later_options(items: Sequence[UpcomingItem]) -> list[discord.SelectOption]:
+    """The "Remind later…" select of `/todo upcoming` (D113): only put-off reminders the
+    viewer may check off, numbered like the rows."""
+    options = [
+        discord.SelectOption(
+            label=cut(f"{i}. {item.todo.title}", SELECT_LABEL_MAX), value=str(item.occurrence_id)
+        )
+        for i, item in enumerate(items, start=1)
+        if item.put_off and item.todo.can_complete
     ]
     return options[:SELECT_OPTIONS_MAX]
 

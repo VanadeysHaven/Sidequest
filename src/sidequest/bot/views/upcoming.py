@@ -1,5 +1,6 @@
-"""`/todo upcoming`: a select to check pending occurrences of one list off early, and one
-to undo those check-offs (D69)."""
+"""`/todo upcoming`: a select to check pending (and put-off) occurrences of one list off,
+one to undo those check-offs and "remind later"s (D69, D111), and one to put a put-off
+reminder off again (D113)."""
 
 from datetime import timedelta
 
@@ -7,12 +8,13 @@ import discord
 
 from sidequest.bot import adapter, render
 from sidequest.bot.views.base import BaseView
-from sidequest.bot.views.confirm import CheckOffConfirmView, must_confirm
-from sidequest.bot.views.undo import UNDO_TIMEOUT, run_undo
+from sidequest.bot.views.confirm import CheckOffConfirmView, must_confirm, remind_later_confirm
+from sidequest.bot.views.modals import RemindLaterModal
+from sidequest.bot.views.undo import UNDO_TIMEOUT, AnyUndo, run_undo
 from sidequest.core.limits import SELECT_OPTIONS_MAX
 from sidequest.services import occurrences
 from sidequest.services.actor import Actor
-from sidequest.services.dto import UndoToken, UpcomingItem
+from sidequest.services.dto import PutOff, UpcomingItem
 from sidequest.services.uow import Uow
 
 LIMIT = 25  # one select menu
@@ -36,16 +38,21 @@ class UpcomingView(BaseView):
         self.days = days
         self.items = items
         self.content: str | None = None
-        self.undos: list[tuple[UndoToken, str]] = []
-        """Check-offs made from this message, oldest first (at most 25)."""
+        self.undos: list[tuple[AnyUndo, str]] = []
+        """Check-offs and "remind later"s made from this message with their select label,
+        oldest first (at most 25)."""
         self.select: discord.ui.Select[UpcomingView] = discord.ui.Select(
             placeholder="Check one off early…", row=0
         )
         self.select.callback = self._picked  # type: ignore[method-assign]
         self.undo_select: discord.ui.Select[UpcomingView] = discord.ui.Select(
-            placeholder="Undo a check-off…", row=1
+            placeholder="Undo a check-off or remind later…", row=1
         )
         self.undo_select.callback = self._undo_picked  # type: ignore[method-assign]
+        self.later_select: discord.ui.Select[UpcomingView] = discord.ui.Select(
+            placeholder="Remind later…", row=2
+        )
+        self.later_select.callback = self._later_picked  # type: ignore[method-assign]
         self.build(items)
 
     def build(self, items: list[UpcomingItem]) -> None:
@@ -56,8 +63,12 @@ class UpcomingView(BaseView):
             self.select.options = options
             self.add_item(self.select)
         if self.undos:
-            self.undo_select.options = render.undo_options([title for _, title in self.undos])
+            self.undo_select.options = render.undo_options([label for _, label in self.undos])
             self.add_item(self.undo_select)
+        later = render.remind_later_options(items)
+        if later:
+            self.later_select.options = later
+            self.add_item(self.later_select)
 
     def embed(self, items: list[UpcomingItem]) -> discord.Embed:
         return render.upcoming_embed(items, self.list_name, self.days, LIMIT)
@@ -91,10 +102,48 @@ class UpcomingView(BaseView):
         async with adapter.uows(interaction)() as uow:
             out = await occurrences.complete_occurrence(uow, actor, occurrence_id)
         checked = await adapter.apply(interaction, out)
-        self.undos.append((checked.undo, checked.todo.title))
+        self._remember(checked.undo, checked.todo.title)
+        await self._reload(interaction, render.done_text(checked.todo))
+
+    def _remember(self, token: AnyUndo, label: str) -> None:
+        self.undos.append((token, label))
         del self.undos[:-SELECT_OPTIONS_MAX]  # drop the oldest beyond one select
         self.timeout = UNDO_TIMEOUT
-        await self._reload(interaction, render.done_text(checked.todo))
+
+    async def _later_picked(self, interaction: discord.Interaction) -> None:
+        # The form must be the first response (no defer).
+        occurrence_id = int(self.later_select.values[0])
+        item = next((i for i in self.items if i.occurrence_id == occurrence_id), None)
+        if item is None:  # can't happen: the options come from `items`
+            await interaction.response.defer()
+            await self._reload(interaction, self.content)
+            return
+        zone = item.todo.timezone
+        if not must_confirm(interaction.user.id, item.todo):
+            await interaction.response.send_modal(
+                RemindLaterModal(occurrence_id, zone, self._put_off)
+            )
+            return
+
+        # D106: swap the selects for the question; Yes opens the form, Cancel brings them back.
+        async def open_form(confirm: discord.Interaction) -> None:
+            await confirm.response.send_modal(RemindLaterModal(occurrence_id, zone, put_off_here))
+
+        async def put_off_here(submit: discord.Interaction, result: PutOff) -> None:
+            question.stop()
+            await self._put_off(submit, result)
+
+        question = remind_later_confirm(interaction.user.id, open_form, self._kept)
+        await interaction.response.edit_message(
+            content=render.remind_later_prompt(item.todo),
+            view=question,
+            allowed_mentions=adapter.NO_MENTIONS,
+        )
+
+    async def _put_off(self, interaction: discord.Interaction, result: PutOff) -> None:
+        """After the form (deferred as an update of this message)."""
+        self._remember(result.undo, f"{render.UNDO_PUT_OFF_MARK}{result.todo.title}")
+        await self._reload(interaction, render.put_off_text(result))
 
     async def _undo_picked(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()

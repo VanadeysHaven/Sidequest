@@ -1,5 +1,5 @@
-"""Confirmations: checking off as a non-assignee (D67), deleting a to-do, unsetting the
-reminder channel (D36), transferring a list (D52)."""
+"""Confirmations: checking off or putting off as a non-assignee (D67, D106), deleting a
+to-do, unsetting the reminder channel (D36), transferring a list (D52)."""
 
 from collections.abc import Awaitable, Callable
 
@@ -24,21 +24,35 @@ def must_confirm(user_id: int, todo: TodoView) -> bool:
 class CheckOffConfirmView(BaseView):
     """**Check off anyway** / **Cancel** (D67). The callbacks respond to the interaction
     themselves; the view stops once one of them succeeds (a refused check-off keeps the
-    buttons, so Cancel still works)."""
+    buttons, so Cancel still works).
+
+    The "Remind later anyway?" variant (D106, `remind_later_confirm`) labels it **Yes** and
+    keeps listening after Yes, which only opens the form: closing the form leaves the
+    question usable. Whoever handles the form's submit calls `stop()`.
+    """
 
     def __init__(
-        self, owner_id: int, on_confirm: InteractionCallback, on_cancel: InteractionCallback
+        self,
+        owner_id: int,
+        on_confirm: InteractionCallback,
+        on_cancel: InteractionCallback,
+        *,
+        confirm_label: str = "Check off anyway",
+        stop_on_confirm: bool = True,
     ) -> None:
         super().__init__(owner_id)
         self.on_confirm = on_confirm
         self.on_cancel = on_cancel
+        self.confirm_button.label = confirm_label
+        self.stop_on_confirm = stop_on_confirm
 
     @discord.ui.button(label="Check off anyway", style=discord.ButtonStyle.success)
     async def confirm_button(
         self, interaction: discord.Interaction, button: discord.ui.Button["CheckOffConfirmView"]
     ) -> None:
         await self.on_confirm(interaction)
-        self.stop()
+        if self.stop_on_confirm:
+            self.stop()
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel_button(
@@ -48,9 +62,23 @@ class CheckOffConfirmView(BaseView):
         self.stop()
 
 
+def remind_later_confirm(
+    owner_id: int, open_form: InteractionCallback, on_cancel: InteractionCallback
+) -> CheckOffConfirmView:
+    """D106: **Yes** opens the "Remind later" form, **Cancel** keeps things as they were."""
+    return CheckOffConfirmView(
+        owner_id, open_form, on_cancel, confirm_label="Yes", stop_on_confirm=False
+    )
+
+
 async def not_checked_off(interaction: discord.Interaction) -> None:
     """Cancel on a reply that was only the question (reminder Done, `/todo done`)."""
     await interaction.response.edit_message(content="Not checked off.", view=None)
+
+
+async def not_put_off(interaction: discord.Interaction) -> None:
+    """Cancel on a reply that was only the "Remind later anyway?" question (a reminder)."""
+    await interaction.response.edit_message(content="Not put off.", view=None)
 
 
 class DeleteConfirmView(BaseView):

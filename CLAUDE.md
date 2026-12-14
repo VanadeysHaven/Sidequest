@@ -1,6 +1,6 @@
 # Sidequest — what Claude Code needs to know
 
-> Written by Claude (Opus 5.5), 2026-11-12; updated 2026-11-14 (start/end dates, suspensions, per-day times) and 2026-11-17 (daily rules are weekly). Replaces the segment setup (S1–S9), which
+> Written by Claude (Opus 5.5), 2026-11-12; updated 2026-11-14 (start/end dates, suspensions, per-day times), 2026-11-17 (daily rules are weekly) and 2026-12-14 (remind later). Replaces the segment setup (S1–S9), which
 > is archived in `docs/claude/archive/initial-release/`. Read this file, then only the brief for the feature
 > you're working on.
 
@@ -102,12 +102,12 @@ bot/ (discord)   scheduler/ (no discord)   [web/ later]
 | `cli.py`, `config.py`, `logging.py`, `health.py` | CLI (`sidequest`, `migrate`, `healthcheck`), settings, logging, heartbeat watchdog |
 | `core/` | `clock` (`Clock` protocol, `SystemClock`), `timeparse`, `tz`, `recurrence` (rules, `next_occurrence`, `describe`, `anchored`), `discord_time`, `enums`, `errors`, `limits`, `text` (`bold()` for service messages) |
 | `db/` | `base`, `models` (full schema), `session`, `migrate` |
-| `services/` | `todos`, `occurrences` (check-off, upcoming, scheduler API), `undo`, `subtasks`, `suspensions`, `lists`, `settings`, `permissions`, `retention`, `meta`; plumbing: `uow`, `actor`, `dto`, `effects`, `model` (`StrictModel`), `_common` (shared helpers), `_series` (last occurrence, D75 check, suspension views) |
+| `services/` | `todos`, `occurrences` (check-off, upcoming, scheduler API), `undo`, `put_off` (remind later + its undo), `subtasks`, `suspensions`, `lists`, `settings`, `permissions`, `retention`, `meta`; plumbing: `uow`, `actor`, `dto`, `effects`, `model` (`StrictModel`), `_common` (shared helpers), `_series` (last occurrence, D75 check, suspension views) |
 | `scheduler/` | `loop` (`Scheduler`), `notifier` (Protocol), `signal` (`ScheduleSignal`), `retention` |
 | `bot/` | `client`, `adapter` (glue: `actor_from`, `uows`, `apply`, `reply`, `defer`, …), `render` (all embeds/text, no I/O; `render_week` for the week builder), `options` (option → rule/patch parsing), `autocomplete`, `errors`, `notifier` (`DiscordNotifier`) |
 | `bot/commands/` | `todo` (+ `todo_edit`, `todo_list`, `todo_manage`, `todo_view`, `todo_suspend`), `repeat`, `subtask`, `lists`, `settings`, `admin`, `about`, `common` |
-| `bot/views/` | `base` (`BaseView`/`BaseModal`, 5-min, owner-only), `reminder` (persistent Done + subtask selects), `show`, `upcoming`, `listing`, `assign`, `confirm` (+ check-off confirm), `suspend`, `week_builder` (+ `TimesModal`), `undo`, `list_delete`, `collaborators`, `modals` |
-| `migrations/versions/` | `0001`–`0004` (0004: daily → weekly, data only). New: `alembic revision --rev-id 0005 -m "..."` |
+| `bot/views/` | `base` (`BaseView`/`BaseModal`, 5-min, owner-only), `reminder` (persistent Done, Remind later + subtask selects), `show`, `upcoming`, `listing`, `assign`, `confirm` (+ check-off confirm), `suspend`, `week_builder` (+ `TimesModal`), `undo`, `list_delete`, `collaborators`, `modals` (+ `RemindLaterModal`) |
+| `migrations/versions/` | `0001`–`0005` (0004: daily → weekly, data only; 0005: `occurrences.remind_at`, `put_off_count`). New: `alembic revision --rev-id 0006 -m "..."` |
 | `tests/` | `unit/`, `integration/` (real Postgres), `support/` (`FixedClock`, `FakeNotifier`) |
 
 ### How the pieces talk
@@ -123,13 +123,16 @@ bot/ (discord)   scheduler/ (no discord)   [web/ later]
   `async with adapter.uows(interaction)() as uow:` → `apply` → `reply`. Replies are ephemeral and use
   `AllowedMentions.none()`.
 - **Persistent components** are `DynamicItem`s registered in `client.setup_hook`
-  (`add_dynamic_items`). custom_id scheme: `sq:occ:done:<occurrence_id>`, `sq:occ:sub:<occurrence_id>:<page>`.
+  (`add_dynamic_items`). custom_id scheme: `sq:occ:done:<occurrence_id>`,
+  `sq:occ:later:<occurrence_id>`, `sq:occ:sub:<occurrence_id>:<page>`.
   Everything else uses `BaseView` (in memory, 5 minutes, gone after a restart).
 - **Scheduler:** the DB is the schedule. The loop claims due pending occurrences
   (`FOR UPDATE SKIP LOCKED`), marks them sent, closes the previous unchecked one as missed, materializes
-  the next one, then posts via the `Notifier` and stores the message id (`attach_message`). It sleeps
-  until the next due time (1–60 s) or until `ScheduleSignal.wake()`. Every iteration it also re-posts
-  occurrences that are `sent` without a message and were claimed > 60 s ago (crash recovery), then
+  the next one, then posts via the `Notifier` and stores the message id (`attach_message`). Then it
+  claims put-off reminders whose `remind_at` has come (`claim_put_off`) and posts them the same way.
+  It sleeps until the next due time or `remind_at` (1–60 s) or until `ScheduleSignal.wake()`. Every
+  iteration it also re-posts occurrences that are `sent` without a message, not put off, and were
+  claimed > 60 s ago (crash recovery), then
   writes the heartbeat (`/tmp/sidequest-heartbeat`); the watchdog restarts the bot if it goes stale.
 
 ---
@@ -268,6 +271,27 @@ them. `next_occurrence` returns None once the series is over. The description en
 - A new occurrence firing while the previous reminder is unchecked deletes it and marks it `missed`.
   After downtime: at most one catch-up reminder per to-do, marked late ("Late — was due …", > 2 min).
 
+### Remind later (D105–D115, `services/put_off.py`)
+- Every reminder has **Remind later** (⏰, `sq:occ:later:<id>`) next to Done; `/todo show` has it
+  while a reminder is up or put off, `/todo upcoming` a "Remind later…" select for put-off ones.
+  It opens a form (`RemindLaterModal`): **Time** (required, label names the to-do's zone) and
+  **Date** (optional, date words, D70/D71). The form must be the first response to the button:
+  look up, then form or question, no `defer`. Same rights as checking off; non-assignees are
+  asked "… Remind later anyway?" (**Yes** opens the form; D106).
+- The new time is in the to-do's zone, in the future and strictly before the pending
+  occurrence ("Pick a time before the next reminder of **title**, …"); with none pending, up
+  to a year ahead (`PUT_OFF_AHEAD_MAX_DAYS`). It can be put off again any number of times.
+- Stored on the occurrence, which stays `sent`: `remind_at` (set = put off), `put_off_count`;
+  the message is deleted (`DeleteMessage`). The scheduler brings it back with pings and the
+  note "Reminded later — was due …" (whenever `put_off_count > 0`), ticks kept. If the next
+  occurrence fires first, the put-off one is closed as missed (D7) and never comes back.
+- Reply "⏰ **title** will be reminded again <t:…:f> (<t:…:R>)." with Undo (2 h, in memory,
+  `PutOffToken`; `bot/views/undo.run_undo` handles both token types): brings it back now with
+  pings; only the person who put it off, while still put off at that time. `/todo upcoming`
+  lists put-off reminders at `remind_at` ("⏰ … (put off, was due …)"); `/todo show` has a
+  "Put off until" field. Checking off a put-off reminder clears `remind_at` (its undo re-posts
+  it now).
+
 ### Limits
 Title ≤ 200 · details ≤ 4000 · subtask title ≤ 100 · subtasks ≤ 50 · assignees ≤ 10 · times per rule
 ≤ 12 · list name ≤ 50 · lists ≤ 25/server · collaborators ≤ 25/list. Discord: 25 options per select
@@ -292,7 +316,8 @@ Title ≤ 200 · details ≤ 4000 · subtask title ≤ 100 · subtasks ≤ 50 ·
 - Code comments mention `BRIEF §…`, `D<n>` and `S<n>`. D1–D59 and S1–S9 point to
   `docs/claude/archive/initial-release/`; D60–D69 to `docs/claude/archive/briefs/undo-check-off.md`;
   D70–D98 to `docs/claude/archive/briefs/dates-and-schedules.md`; D99–D104 to
-  `docs/claude/archive/briefs/daily-as-weekly.md`; later ones to their feature's brief. The live decisions are summarised in §6.
+  `docs/claude/archive/briefs/daily-as-weekly.md`; D105–D115 to
+  `docs/claude/archive/briefs/remind-later.md`; later ones to their feature's brief. The live decisions are summarised in §6.
 
 ---
 
@@ -361,8 +386,19 @@ and are added here and in the feature's brief.
 | D102 | All seven days, same times: "Every day at 08:00 (zone)"; with `every` ≥ 2 "Every 2 weeks, every day at …"; per-day-times weeks keep D97. |
 | D103 | `from_json` reads a leftover `{"type": "daily"}` payload as the every-day weekly rule; nothing writes it. |
 | D104 | Former daily to-dos edit like weekly ones (`days`, `every`, `custom-times`). |
+| D105 | Reminders get **Remind later** (⏰, secondary, `sq:occ:later:<id>`) next to Done: a form with Time (`HH:MM`, label names the to-do's zone) and an optional Date; the reminder leaves the channel and comes back then. |
+| D106 | Rights as for checking off; non-assignees confirm ("… Remind later anyway?", **Yes** opens the form), everywhere. |
+| D107 | The time is in the to-do's zone (time only = next time round; D71 with a date), in the future and strictly before the pending occurrence; with none, ≤ a year ahead. |
+| D108 | The occurrence stays `sent`; `remind_at` + `put_off_count` (migration `0005`); the message is deleted; crash recovery skips put-off rows. |
+| D109 | The scheduler re-posts it at `remind_at` with pings and "Reminded later — was due <t:…:f>" (also after downtime, once); ticks kept. |
+| D110 | If the next occurrence fires first, the put-off one is closed as missed and never comes back; edits otherwise leave it alone. |
+| D111 | Reply "⏰ **title** will be reminded again <t:…:f> (<t:…:R>)." with Undo (2 h, in memory): back now with pings; only the same person, while still put off at that time; "↩️ Undone: **title** is back in the reminders channel." |
+| D112 | It can be put off again any number of times (also from `/todo show` / `/todo upcoming` while put off), each time checked against the next occurrence. |
+| D113 | `/todo upcoming` lists put-off reminders at `remind_at` ("⏰ <t:…:f> (put off, was due <t:…:f>)"); check-off as usual; a "Remind later…" select. |
+| D114 | `/todo show`: Remind later button while a reminder is up or put off; "Put off until" field while put off. |
+| D115 | Checking off a put-off reminder clears `remind_at`; undoing that re-posts it now. |
 
-**Out of scope for now:** web frontend · snooze · role assignees · every N days / N months ·
+**Out of scope for now:** web frontend · putting off a reminder before it fires · role assignees · every N days / N months ·
 date-only to-dos · per-server default timezone · localisation · digests.
 
 ---
