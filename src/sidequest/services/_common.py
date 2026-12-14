@@ -253,6 +253,7 @@ def close(
     """Move an open occurrence to a final status; returns the delete for its message."""
     was_sent = occ.status == OccurrenceStatus.SENT
     occ.status = status
+    occ.remind_at = None  # a put-off reminder that is closed doesn't come back (D110, D115)
     if status == OccurrenceStatus.DONE:
         occ.completed_at = now
         occ.completed_by = by
@@ -281,6 +282,8 @@ def occurrence_view(occ: Occurrence) -> OccurrenceView:
         sent_at=occ.sent_at,
         channel_id=occ.channel_id,
         message_id=occ.message_id,
+        remind_at=occ.remind_at,
+        put_off_count=occ.put_off_count or 0,
     )
 
 

@@ -62,6 +62,10 @@ class OccurrenceView(StrictModel):
     sent_at: datetime | None
     channel_id: int | None
     message_id: int | None
+    remind_at: datetime | None = None
+    """Set while the reminder is put off (D108): when it comes back."""
+    put_off_count: int = 0
+    """How often it was put off; > 0 adds the "Reminded later" note when posted (D109)."""
 
 
 class SuspensionView(StrictModel):
@@ -118,6 +122,11 @@ class TodoView(StrictModel):
     def is_timed(self) -> bool:
         return self.kind == TodoKind.RECURRING or self.due_at is not None
 
+    @property
+    def put_off_until(self) -> datetime | None:
+        """When the put-off reminder comes back (D114), or None."""
+        return self.reminder.remind_at if self.reminder is not None else None
+
 
 class Page[T](StrictModel):
     items: list[T]
@@ -138,7 +147,14 @@ class Page[T](StrictModel):
 class UpcomingItem(StrictModel):
     occurrence_id: int
     due_at: datetime
+    """When it posts: the due time, or for a put-off reminder when it comes back (D113)."""
     todo: TodoView
+    was_due_at: datetime | None = None
+    """Set for a put-off reminder: its original due time."""
+
+    @property
+    def put_off(self) -> bool:
+        return self.was_due_at is not None
 
 
 class DueReminder(StrictModel):
@@ -183,6 +199,27 @@ class UndoToken(StrictModel):
 class CheckedOff(StrictModel):
     todo: TodoView
     undo: UndoToken
+
+
+class PutOffToken(StrictModel):
+    """What undoing one "remind later" needs (D111). Kept in the bot's memory only; the
+    service re-checks it against the database."""
+
+    todo_id: int
+    occurrence_id: int
+    remind_at: datetime
+    put_off_count: int
+    """The occurrence's count after this put-off; a higher one means it was put off again."""
+    by: int
+    """Who put it off (only they can undo it)."""
+    at: datetime
+    """When it was put off (undo window, D60)."""
+
+
+class PutOff(StrictModel):
+    todo: TodoView
+    remind_at: datetime
+    undo: PutOffToken
 
 
 class Undone(StrictModel):

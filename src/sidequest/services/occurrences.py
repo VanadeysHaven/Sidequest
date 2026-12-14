@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from sidequest.core.enums import OccurrenceStatus, TodoKind, TodoStatus
 from sidequest.core.errors import InvalidOperation, NotFound
@@ -39,8 +39,10 @@ _SYSTEM = Actor.system()
 async def list_upcoming(
     uow: Uow, actor: Actor, list_id: int, until: datetime, limit: int = 25
 ) -> list[UpcomingItem]:
-    """Pending occurrences of one list due before `until`, soonest first (D49)."""
+    """Pending occurrences of one list due before `until`, and put-off reminders coming
+    back before it (D113), soonest first (D49)."""
     lst = await lists.resolve(uow, actor, list_id)
+    posts_at = func.coalesce(Occurrence.remind_at, Occurrence.due_at)
     rows = (
         await uow.session.execute(
             select(Occurrence, Todo)
@@ -48,11 +50,19 @@ async def list_upcoming(
             .where(
                 Todo.list_id == lst.id,
                 Todo.status == TodoStatus.OPEN,
-                Occurrence.status == OccurrenceStatus.PENDING,
-                Occurrence.due_at <= until,
+                or_(
+                    and_(
+                        Occurrence.status == OccurrenceStatus.PENDING,
+                        Occurrence.due_at <= until,
+                    ),
+                    and_(
+                        Occurrence.status == OccurrenceStatus.SENT,
+                        Occurrence.remind_at <= until,
+                    ),
+                ),
             )
             .options(*c.todo_load())
-            .order_by(Occurrence.due_at, Occurrence.id)
+            .order_by(posts_at, Occurrence.id)
             .limit(limit)
         )
     ).all()
@@ -60,7 +70,8 @@ async def list_upcoming(
     items = [
         UpcomingItem(
             occurrence_id=occ.id,
-            due_at=occ.due_at,
+            due_at=occ.remind_at or occ.due_at,
+            was_due_at=occ.due_at if occ.remind_at is not None else None,
             todo=c.todo_view(actor, todo, occs[todo.id], uow.clock.now()),
         )
         for occ, todo in rows
@@ -69,7 +80,7 @@ async def list_upcoming(
     return items
 
 
-async def _lock_occurrence(
+async def lock_occurrence(
     uow: Uow, actor: Actor, occurrence_id: int
 ) -> tuple[Todo, Occurrence, list[Occurrence]]:
     """Lock the parent to-do, then return it, the fresh occurrence and its open siblings."""
@@ -97,7 +108,7 @@ async def complete_occurrence(uow: Uow, actor: Actor, occurrence_id: int) -> Out
     Only the list's owner and collaborators (any member on the fallback list, D50/D51).
     The value carries the token to undo it (D60).
     """
-    todo, occ, open_occs = await _lock_occurrence(uow, actor, occurrence_id)
+    todo, occ, open_occs = await lock_occurrence(uow, actor, occurrence_id)
     if occ.status not in c.OPEN_OCCURRENCE or todo.status != TodoStatus.OPEN:
         raise InvalidOperation("That one is already checked off.")
     c.require_complete(actor, todo)
@@ -135,7 +146,7 @@ async def tick_subtasks(
 
     Only while that reminder is the current one (sent, not yet checked off or missed).
     """
-    todo, occ, _ = await _lock_occurrence(uow, actor, occurrence_id)
+    todo, occ, _ = await lock_occurrence(uow, actor, occurrence_id)
     if occ.status != OccurrenceStatus.SENT or todo.status != TodoStatus.OPEN:
         raise InvalidOperation(REMINDER_CLOSED)
     return await subtasks.set_done(uow, actor, todo.id, done_ids, within)
@@ -214,9 +225,9 @@ async def attach_message(
     uow: Uow, occurrence_id: int, channel_id: int, message_id: int
 ) -> Outcome[None]:
     """Store where a reminder was posted. If it was checked off or cancelled while being
-    posted, the new message is returned for deletion instead."""
-    _, occ, _ = await _lock_occurrence(uow, _SYSTEM, occurrence_id)
-    if occ.status == OccurrenceStatus.SENT and occ.message_id is None:
+    posted (or put off, D108), the new message is returned for deletion instead."""
+    _, occ, _ = await lock_occurrence(uow, _SYSTEM, occurrence_id)
+    if occ.status == OccurrenceStatus.SENT and occ.message_id is None and occ.remind_at is None:
         occ.channel_id = channel_id
         occ.message_id = message_id
         await uow.session.commit()
@@ -229,9 +240,9 @@ async def attach_message(
 
 async def mark_failed(uow: Uow, occurrence_id: int, reason: str) -> None:
     """The reminder could not be posted."""
-    _, occ, _ = await _lock_occurrence(uow, _SYSTEM, occurrence_id)
-    if occ.status != OccurrenceStatus.SENT:
-        await uow.session.commit()
+    _, occ, _ = await lock_occurrence(uow, _SYSTEM, occurrence_id)
+    if occ.status != OccurrenceStatus.SENT or occ.remind_at is not None:
+        await uow.session.commit()  # closed, or put off meanwhile (it comes back later)
         return
     occ.status = OccurrenceStatus.FAILED
     occ.failure_reason = reason[:64]
@@ -239,7 +250,8 @@ async def mark_failed(uow: Uow, occurrence_id: int, reason: str) -> None:
 
 
 async def unposted_sent(uow: Uow, older_than: datetime) -> list[DueReminder]:
-    """Crash recovery: reminders marked sent before `older_than` but never posted."""
+    """Crash recovery: reminders marked sent before `older_than` but never posted (put-off
+    ones have no message on purpose and wait for `claim_put_off`, D108)."""
     rows = (
         await uow.session.execute(
             select(Occurrence)
@@ -247,6 +259,7 @@ async def unposted_sent(uow: Uow, older_than: datetime) -> list[DueReminder]:
             .where(
                 Occurrence.status == OccurrenceStatus.SENT,
                 Occurrence.message_id.is_(None),
+                Occurrence.remind_at.is_(None),
                 Occurrence.sent_at <= older_than,
                 Todo.status == TodoStatus.OPEN,
             )
@@ -258,6 +271,42 @@ async def unposted_sent(uow: Uow, older_than: datetime) -> list[DueReminder]:
     return await _reminders(uow, [(o, todos[o.todo_id], []) for o in occs])
 
 
+async def claim_put_off(uow: Uow, now: datetime, limit: int = 20) -> list[DueReminder]:
+    """Claim put-off reminders whose time has come (D109), in one transaction.
+
+    They stay sent: `remind_at` is cleared and `sent_at` set to now (so crash recovery
+    re-posts one that never gets posted). `late` is left alone; the "Reminded later" note
+    comes from `put_off_count`. Locked rows are skipped and picked up next round.
+    """
+    rows = (
+        await uow.session.execute(
+            select(Occurrence)
+            .join(Todo, Todo.id == Occurrence.todo_id)
+            .where(
+                Occurrence.status == OccurrenceStatus.SENT,
+                Occurrence.remind_at <= now,
+                Todo.status == TodoStatus.OPEN,
+            )
+            .order_by(Occurrence.remind_at, Occurrence.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True, of=[Occurrence, Todo])
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    occs = list(rows)
+    if not occs:
+        await uow.session.commit()
+        return []
+    for occ in occs:
+        occ.remind_at = None
+        occ.sent_at = now
+    await uow.session.flush()
+    todos = await _load_todos(uow, {o.todo_id for o in occs})
+    reminders = await _reminders(uow, [(o, todos[o.todo_id], []) for o in occs])
+    await uow.session.commit()
+    return reminders
+
+
 async def due_reminder(uow: Uow, occ: Occurrence, todo: Todo) -> DueReminder:
     """One sent occurrence as a reminder to post (an undone check-off, D64). `todo` must
     be loaded with `c.todo_load()`."""
@@ -266,12 +315,20 @@ async def due_reminder(uow: Uow, occ: Occurrence, todo: Todo) -> DueReminder:
 
 
 async def next_due_at(uow: Uow) -> datetime | None:
-    """When the scheduler should next wake up (None: nothing scheduled)."""
-    return await uow.session.scalar(
+    """When the scheduler should next wake up (None: nothing scheduled): the soonest pending
+    occurrence or put-off reminder (D109)."""
+    pending = await uow.session.scalar(
         select(func.min(Occurrence.due_at))
         .join(Todo, Todo.id == Occurrence.todo_id)
         .where(Occurrence.status == OccurrenceStatus.PENDING, Todo.status == TodoStatus.OPEN)
     )
+    put_off = await uow.session.scalar(
+        select(func.min(Occurrence.remind_at))
+        .join(Todo, Todo.id == Occurrence.todo_id)
+        .where(Occurrence.status == OccurrenceStatus.SENT, Todo.status == TodoStatus.OPEN)
+    )
+    times = [t for t in (pending, put_off) if t is not None]
+    return min(times) if times else None
 
 
 # --- helpers -----------------------------------------------------------------------------

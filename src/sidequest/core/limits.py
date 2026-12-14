@@ -16,6 +16,9 @@ WEEK_INTERVAL_MAX = 52
 START_AHEAD_MAX_DAYS = 366
 """How far ahead a rule's `start` (and a suspension's end, D82) may be, checked when set."""
 
+PUT_OFF_AHEAD_MAX_DAYS = 366
+"""How far ahead a reminder with nothing after it may be put off (D107)."""
+
 # Suspensions (D81, D84).
 SUSPENSIONS_MAX = 10
 """Current and upcoming suspensions per to-do."""

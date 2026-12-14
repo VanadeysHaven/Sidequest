@@ -281,6 +281,12 @@ class Occurrence(Base):
             unique=True,
             postgresql_where=text("status = 'sent'"),
         ),
+        # D108/D109: put-off reminders the scheduler brings back.
+        Index(
+            "ix_occurrences_remind_at",
+            "remind_at",
+            postgresql_where=text("status = 'sent' AND remind_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = _identity_pk()
@@ -298,6 +304,10 @@ class Occurrence(Base):
     failure_reason: Mapped[str | None] = mapped_column(String(64))
     completed_at: Mapped[datetime | None]
     completed_by: Mapped[int | None] = mapped_column(BigInteger)
+    remind_at: Mapped[datetime | None]
+    """Set while a sent reminder is put off (D108): when it comes back."""
+    put_off_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    """How often this reminder was put off (> 0: it comes back with the D109 note)."""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     todo: Mapped[Todo] = relationship(back_populates="occurrences", lazy="raise")

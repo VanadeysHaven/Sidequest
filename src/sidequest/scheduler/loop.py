@@ -6,7 +6,10 @@ Each iteration:
    e.g. because the bot crashed between claiming and posting. Only ones claimed more than
    `recover_after` ago, so a post that is still in flight elsewhere isn't doubled.
 2. Claim up to `batch` due occurrences and deliver each: delete the replaced reminder
-   (D7), post the new one, store where it went (or why it failed).
+   (D7), post the new one, store where it went (or why it failed). Then the same for
+   put-off reminders whose time has come (D109). Due occurrences go first, so when the
+   next occurrence and a put-off reminder are both due, the put-off one is closed as
+   missed (D110).
 3. Sleep until the next due time (at most `max_sleep`), or until `ScheduleSignal.wake()`.
    A full batch skips the sleep.
 
@@ -107,12 +110,17 @@ class Scheduler:
         return len(reminders)
 
     async def post_due(self) -> bool:
-        """Claim and deliver due reminders. True if the batch was full (more may be due)."""
+        """Claim and deliver due reminders, then put-off reminders whose time has come
+        (D109). True if a batch was full (more may be due)."""
         async with self._uows() as uow:
             due = await occurrences.claim_due(uow, self._clock.now(), limit=self._batch)
         for reminder in due:
             await self.deliver(reminder)
-        return len(due) >= self._batch
+        async with self._uows() as uow:
+            back = await occurrences.claim_put_off(uow, self._clock.now(), limit=self._batch)
+        for reminder in back:
+            await self.deliver(reminder)
+        return len(due) >= self._batch or len(back) >= self._batch
 
     async def seconds_until_next(self) -> float:
         async with self._uows() as uow:
